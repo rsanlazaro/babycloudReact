@@ -109,9 +109,27 @@ const CITA_PREVIA_TABS = [
   { id: 'materno_fetal',       label: 'Materno Fetal'       },
 ];
 
-// Catalog of statuses that can land in candidate.status_general /
-// candidate.contra_status. Mirrors sortGesList.js's CANDIDATE_STATUS_OPTIONS.
+// "R" next to a cita date that was reagendada (after a "No acudió")
+const CitaR = () => (
+  <span title="Fecha reagendada (la cita anterior quedó como No acudió)" aria-label="reagendada"
+    style={{ marginLeft: 6, padding: '0 4px', borderRadius: 3, background: '#fd7e14', color: '#fff', fontWeight: 800 }}>R</span>
+);
+
+// Cita Previa → Dr tratante: these doctors, or "Otro" with the name typed
+const DR_TRATANTES = ['Alfredo Cervantes', 'Miguel Piña', 'Alan Villavicencio'];
+const DR_OTRO = '__otro';
+
+// Status General / Contra Status — calculated by the backend
+// (backend/services/gescaStatus.js); both always have a value.
+// Mirrors SortGesList.js's CANDIDATE_STATUS_OPTIONS.
 const CANDIDATE_STATUS_OPTIONS = {
+  admision:          { label: 'Admisión',          bg: '#7b6fb8' },
+  // Contra Status when there is no second stage: how the admission is going
+  incompleto:        { label: 'Incompleto',        bg: '#fd7e14' },
+  completo:          { label: 'Completo',          bg: '#2e7d32' },
+  atn_previa:       { label: 'Atn Previa',       bg: '#a14567' },
+  seguros:          { label: 'Seguros',          bg: '#0d6efd' },
+  liberada:         { label: 'Liberada',         bg: '#198754' },
   posible_descarte: { label: 'Posible descarte', bg: '#dc3545' },
 };
 
@@ -983,11 +1001,9 @@ const SortGes = () => {
     setTimeout(() => setAlert({ show: false, type: '', message: '' }), 5000);
   };
 
-  // ── Posible descarte — Status General / Contra Status ────────
-  // Registers "Posible descarte" against the candidate. The backend decides
-  // whether it lands in status_general (if empty) or contra_status (if
-  // status_general is already occupied) — the frontend just reflects
-  // whichever field the response says it wrote to.
+  // ── Posible descarte — shown as the Contra Status ───────────
+  // Registers "Posible descarte" against the candidate. The backend answers
+  // with both calculated statuses (Status General / Contra Status).
   const requestIndicarDescarte = () => {
     setShowDescarteModal(true);
   };
@@ -1000,14 +1016,9 @@ const SortGes = () => {
         { status: 'posible_descarte' },
         { withCredentials: true }
       );
-      const { field, status } = res.data; // field: 'status_general' | 'contra_status'
-      setCandidate(prev => ({ ...prev, [field]: status }));
-      showNotification(
-        'success',
-        field === 'status_general'
-          ? 'Posible descarte registrado en Status General'
-          : 'Posible descarte registrado en Contra Status'
-      );
+      const { status_general, contra_status } = res.data;
+      setCandidate(prev => ({ ...prev, status_general, contra_status }));
+      showNotification('success', 'Posible descarte registrado en Contra Status');
     } catch (err) {
       console.error('Error registering posible descarte:', err);
       showNotification('danger', 'Error al registrar el status');
@@ -1791,6 +1802,17 @@ const SortGes = () => {
     return 'programada';
   };
 
+  // Status General / Contra Status are calculated by the backend from the
+  // Cita Previa rows (and the seguro): reload them after a cita changes
+  const refreshStatus = async () => {
+    try {
+      const res = await api.get(`/api/sort-ges/${id}`, { withCredentials: true });
+      setCandidate(prev => (prev ? { ...prev, status_general: res.data.status_general, contra_status: res.data.contra_status } : prev));
+    } catch (err) {
+      console.error('Error refreshing status:', err);
+    }
+  };
+
   // ── Cita Previa handlers ─────────────────────────────────────
   const addCita = async (tabId, tipo = 'cita') => {
     try {
@@ -1800,6 +1822,7 @@ const SortGes = () => {
         { withCredentials: true }
       );
       setCitasPorTab(prev => ({ ...prev, [tabId]: [...prev[tabId], mapCita(res.data)] }));
+      refreshStatus();
     } catch (err) {
       console.error('Error creating cita:', err);
       showNotification('danger', tipo === 'laboratorio' ? 'Error al crear el laboratorio' : 'Error al crear la cita');
@@ -1820,6 +1843,7 @@ const SortGes = () => {
         { sub_tab: tabId, ...updated },
         { withCredentials: true }
       );
+      refreshStatus();
       return true;
     } catch (err) {
       console.error('Error saving cita:', err);
@@ -1831,9 +1855,12 @@ const SortGes = () => {
   // ── "No acudió" ─────────────────────────────────────────────
   // Adds { fecha_cita, remarcada: today } to the cita's history and clears the
   // date so a new one is set (status → "Por agendar").
-  // From NO_ACUDIO_LIMIT no-shows on, the button asks first:
-  // "Agendar cita" or "Solicitar descarte".
+  // The no-show that reaches NO_ACUDIO_LIMIT (3 reagendas) asks first: after
+  // it the cita is BLOCKED (no new date, no new citas in that sub-tab) and the
+  // only way forward is "Solicitar descarte".
   const [noAcudioPrompt, setNoAcudioPrompt] = useState(null); // { tabId, citaId }
+  // Dr tratante → "Otro" chosen but the name not typed yet (per cita)
+  const [drOtro, setDrOtro] = useState({});
 
   const registerNoAcudio = async (tabId, citaId) => {
     const cita = citasPorTab[tabId].find(c => c.id === citaId);
@@ -1846,7 +1873,9 @@ const SortGes = () => {
   };
 
   const handleNoAcudioClick = (tabId, cita) => {
-    if ((cita.no_acudio || []).length >= NO_ACUDIO_LIMIT) {
+    const n = (cita.no_acudio || []).length;
+    if (n >= NO_ACUDIO_LIMIT) return;   // already blocked: only descarte
+    if (n + 1 >= NO_ACUDIO_LIMIT) {
       setNoAcudioPrompt({ tabId, citaId: cita.id });
       return;
     }
@@ -1862,7 +1891,7 @@ const SortGes = () => {
     if (choice === 'descarte') {
       requestIndicarDescarte();   // same flow as "Indicar posible descarte"
     } else {
-      showNotification('info', 'Captura la nueva fecha de la cita');
+      showNotification('warning', `La cita se reagendó ${NO_ACUDIO_LIMIT} veces: queda bloqueada, solo se puede solicitar el descarte`);
     }
   };
 
@@ -1882,6 +1911,7 @@ const SortGes = () => {
         { sub_tab: tabId, ...updated },
         { withCredentials: true }
       );
+      if (field === 'status' || field === 'status_resultados') refreshStatus();
     } catch (err) {
       console.error('Error saving cita:', err);
       showNotification('danger', 'Error al guardar la cita');
@@ -1895,6 +1925,7 @@ const SortGes = () => {
         ...prev,
         [tabId]: prev[tabId].filter(c => c.id !== citaId),
       }));
+      refreshStatus();
     } catch (err) {
       console.error('Error deleting cita:', err);
       showNotification('danger', 'Error al eliminar la cita');
@@ -2344,6 +2375,8 @@ const SortGes = () => {
   const renderCitaBlock = (tab, tipo) => {
     const items = (citasPorTab[tab.id] || []).filter(c => (c.tipo || 'cita') === tipo);
     const tipoInfo = CITA_TIPOS[tipo];
+    // A cita of this sub-tab reagendada NO_ACUDIO_LIMIT times blocks new entries here
+    const subTabBloqueado = (citasPorTab[tab.id] || []).some(c => (c.no_acudio || []).length >= NO_ACUDIO_LIMIT);
     const motivoOpts = [{ value: '', label: 'Seleccionar...' }, ...getMotivos(tipo, tab.id).map(m => ({ value: m.value, label: m.label }))];
     const incidencias = getIncidencias(tipo, tab.id);
     const incidenciaOpts = [
@@ -2361,8 +2394,11 @@ const SortGes = () => {
           <strong>{tipoInfo.label}</strong>
           <CButton
             onClick={() => addCita(tab.id, tipo)}
+            disabled={subTabBloqueado}
             style={{ backgroundColor: '#a14567', borderColor: '#a14567', color: '#fff', borderRadius: '50%', width: '32px', height: '32px', padding: 0 }}
-            title={`Nuevo ${tipoInfo.singular}`}
+            title={subTabBloqueado
+              ? `Una cita de esta sección se reagendó ${NO_ACUDIO_LIMIT} veces: solo se puede solicitar el descarte`
+              : `Nuevo ${tipoInfo.singular}`}
           >
             <CIcon icon={cilPlus} />
           </CButton>
@@ -2377,6 +2413,10 @@ const SortGes = () => {
             const status = computeCitaStatus(cita);
             const categoria = getIncidenciaCategoria(cita.incidencia);
             const history = cita.no_acudio || [];
+            // Reagendada NO_ACUDIO_LIMIT times → blocked: no new date, only descarte
+            const bloqueada = history.length >= NO_ACUDIO_LIMIT;
+            // Motivo "Cultivos/Laboratorio" → Motivo fixed and Dr tratante does not apply
+            const cultivos = cita.motivo === 'cultivos_laboratorio';
             const lab = tipo === 'laboratorio' ? getPrenatalLab(cita.motivo) : null;
 
             return (
@@ -2400,7 +2440,7 @@ const SortGes = () => {
                   </div>
                   <div className="ms-auto d-flex align-items-center gap-2">
                     {categoria && <CBadge color={categoria.color}>{categoria.label}</CBadge>}
-                    <CBadge color={status.color}>{status.label}</CBadge>
+                    <CBadge color={status.color}>{status.label}{status.date && status.reagendada && <CitaR />}</CBadge>
                     <CButton size="sm" color="danger" variant="ghost"
                       onClick={() => deleteCita(tab.id, cita.id)} title={`Eliminar ${tipoInfo.singular}`}>
                       <CIcon icon={cilTrash} />
@@ -2409,11 +2449,21 @@ const SortGes = () => {
                 </div>
 
                 <div className="p-3">
-                  {/* 1. Motivo de la cita · Médico tratante */}
+                  {/* 1. Motivo de la cita · Dr tratante */}
                   <CRow>
                     <CCol md={6} className="mb-3">
                       {label('Motivo de la cita:')}
-                      {renderCitaSelect(tab.id, cita.id, 'motivo', cita.motivo, motivoOpts)}
+                      {cultivos ? (
+                        <CInputGroup size="sm">
+                          <CFormSelect size="sm" value={cita.motivo} disabled aria-label="Motivo de la cita"
+                            style={{ backgroundColor: '#e9ecef', color: '#6c757d' }}>
+                            {motivoOpts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                          </CFormSelect>
+                          <CInputGroupText title="Bloqueado: Cultivos/Laboratorio">
+                            <CIcon icon={cilLockLocked} className="text-muted" />
+                          </CInputGroupText>
+                        </CInputGroup>
+                      ) : renderCitaSelect(tab.id, cita.id, 'motivo', cita.motivo, motivoOpts)}
                       {lab && (lab.protocolo || lab.adicionales) && (
                         <div className="small mt-1">
                           {lab.protocolo && <div style={{ color: '#198754' }}><strong>Protocolo:</strong> {lab.protocolo}</div>}
@@ -2422,8 +2472,16 @@ const SortGes = () => {
                       )}
                     </CCol>
                     <CCol md={6} className="mb-3">
-                      {label('Médico tratante:')}
-                      {renderCitaInput(tab.id, cita.id, 'dr_tratante', cita.dr_tratante, 'text', 'Nombre del médico')}
+                      {label('Dr tratante:')}
+                      {cultivos ? (
+                        <CInputGroup size="sm">
+                          <CFormInput size="sm" value="No aplica (Cultivos/Laboratorio)" disabled aria-label="Dr tratante"
+                            style={{ backgroundColor: '#e9ecef', color: '#6c757d' }} />
+                          <CInputGroupText title="Bloqueado: Cultivos/Laboratorio">
+                            <CIcon icon={cilLockLocked} className="text-muted" />
+                          </CInputGroupText>
+                        </CInputGroup>
+                      ) : renderDrTratante(tab.id, cita)}
                     </CCol>
                   </CRow>
 
@@ -2431,11 +2489,15 @@ const SortGes = () => {
                   <CRow>
                     <CCol md={4} className="mb-3">
                       {label('Fecha cita:')}
-                      {renderCitaInput(tab.id, cita.id, 'fecha_cita', cita.fecha_cita, 'date')}
+                      {bloqueada ? (
+                        <CFormInput type="date" size="sm" value={cita.fecha_cita || ''} disabled aria-label="Fecha cita (bloqueada)"
+                          title={`Reagendada ${history.length} veces: solo se puede solicitar el descarte`}
+                          style={{ backgroundColor: '#e9ecef' }} />
+                      ) : renderCitaInput(tab.id, cita.id, 'fecha_cita', cita.fecha_cita, 'date')}
                     </CCol>
                     <CCol md={4} className="mb-3">
                       {label('Status:')}
-                      <div><CBadge color={status.color} className="px-3 py-2">{status.label}</CBadge></div>
+                      <div><CBadge color={status.color} className="px-3 py-2">{status.label}{status.date && status.reagendada && <CitaR />}</CBadge></div>
                     </CCol>
                     <CCol md={4} className="mb-3">
                       {label('Status cita:')}
@@ -2446,15 +2508,28 @@ const SortGes = () => {
                   {/* 3. No acudió + history */}
                   <CRow className="mb-3 align-items-start">
                     <CCol md="auto" className="mb-2">
-                      <CButton
-                        size="sm" color="danger" variant="outline"
-                        onClick={() => handleNoAcudioClick(tab.id, cita)}
-                        title={history.length >= NO_ACUDIO_LIMIT
-                          ? `Ya no acudió ${history.length} veces: agendar cita o solicitar descarte`
-                          : 'Registrar que no acudió y remarcar la cita'}
-                      >
-                        No acudió{history.length ? ` (${history.length})` : ''}
-                      </CButton>
+                      {bloqueada ? (
+                        <div className="d-flex align-items-center gap-2 flex-wrap p-2 rounded"
+                          style={{ background: '#fdecea', border: '1px solid #f5c2c7' }} role="alert">
+                          <CIcon icon={cilLockLocked} className="text-danger" />
+                          <span className="small text-danger fw-semibold">
+                            Reagendada {history.length} veces: ya no se puede dar entrada, solo descartar
+                          </span>
+                          <CButton size="sm" color="danger" className="text-white" onClick={requestIndicarDescarte}>
+                            Solicitar descarte
+                          </CButton>
+                        </div>
+                      ) : (
+                        <CButton
+                          size="sm" color="danger" variant="outline"
+                          onClick={() => handleNoAcudioClick(tab.id, cita)}
+                          title={history.length + 1 >= NO_ACUDIO_LIMIT
+                            ? `Será la inasistencia ${NO_ACUDIO_LIMIT}: la cita quedará bloqueada`
+                            : 'Registrar que no acudió y remarcar la cita'}
+                        >
+                          No acudió{history.length ? ` (${history.length})` : ''}
+                        </CButton>
+                      )}
                     </CCol>
                     <CCol>
                       {history.length === 0 ? (
@@ -2549,6 +2624,54 @@ const SortGes = () => {
             : null
         }
       </CInputGroup>
+    );
+  };
+
+  // ── Dr tratante: list of doctors + "Otro" (free text) ─────────
+  // Saved as the doctor's name in dr_tratante. A name that is not in the
+  // list (typed with "Otro", or saved before) shows as "Otro" + its text box.
+  // Choosing a doctor asks to lock the field like the other selects; "Otro"
+  // only opens the text box, which locks when its name is typed.
+  const renderDrTratante = (tabId, cita) => {
+    const field = 'dr_tratante';
+    const section = `cita_${tabId}_${cita.id}`;
+    const value = cita.dr_tratante || '';
+    const locked = isFieldLocked(section, field);
+    if (locked) return renderCitaInput(tabId, cita.id, field, value, 'text', 'Nombre del médico');
+    const enLista = DR_TRATANTES.includes(value);
+    const otro = !enLista && (value !== '' || !!drOtro[cita.id]);
+    const handleChange = (e) => {
+      const v = e.target.value;
+      if (v === DR_OTRO) {
+        setDrOtro(prev => ({ ...prev, [cita.id]: true }));
+        if (enLista) updateCita(tabId, cita.id, field, '');
+        return;
+      }
+      setDrOtro(prev => ({ ...prev, [cita.id]: false }));
+      updateCita(tabId, cita.id, field, v);
+      if (v && v !== activeEditingFieldRef.current.initialValue) {
+        setPendingFieldLock({ section, field, value: v });
+        setShowConfirmModal(true);
+        activeEditingFieldRef.current = { section: null, field: null, initialValue: null };
+      }
+    };
+    return (
+      <>
+        <CFormSelect
+          size="sm" value={enLista ? value : otro ? DR_OTRO : ''} onChange={handleChange}
+          onFocus={() => handleFieldFocus(section, field, value)}
+          aria-label="Dr tratante"
+        >
+          <option value="">Seleccionar...</option>
+          {DR_TRATANTES.map(d => <option key={d} value={d}>{d}</option>)}
+          <option value={DR_OTRO}>Otro</option>
+        </CFormSelect>
+        {otro && (
+          <div className="mt-1">
+            {renderCitaInput(tabId, cita.id, field, value, 'text', 'Nombre del médico')}
+          </div>
+        )}
+      </>
     );
   };
 
@@ -3059,8 +3182,8 @@ const SortGes = () => {
                   <p className="mb-1 d-flex align-items-center gap-2 flex-wrap">
                     <span>Status: <CBadge color={statusInfo.color}>{statusInfo.label}</CBadge></span>
                     {statusGeneralInfo && (
-                      <CBadge style={{ backgroundColor: statusGeneralInfo.bg, color: '#fff' }}>
-                        {statusGeneralInfo.label}
+                      <CBadge style={{ backgroundColor: statusGeneralInfo.bg, color: '#fff' }} title="Status General (se calcula solo)">
+                        General: {statusGeneralInfo.label}
                       </CBadge>
                     )}
                     {contraStatusInfo && (
@@ -3288,7 +3411,7 @@ const SortGes = () => {
                                 color="success"
                                 variant="outline"
                                 style={{ whiteSpace: 'nowrap' }}
-                                onClick={() => navigate(`/progestor/payments-gest/form/${paymentScheme.id}`)}
+                                onClick={() => navigate(`/babysite/payments-gest/form/${paymentScheme.id}`)}
                                 title="Abrir el esquema de pagos vinculado por CURP"
                               >
                                 <CIcon icon={cilExternalLink} className="me-1" />Ver esquema
@@ -5497,9 +5620,7 @@ const SortGes = () => {
             ¿Confirma que desea registrar <strong>"Posible descarte"</strong> para esta gestante?
           </p>
           <p className="text-muted small mb-0">
-            {candidate.status_general
-              ? 'Ya existe un Status General registrado, por lo que este se guardará en Contra Status.'
-              : 'Se guardará en Status General, ya que aún no hay ningún status registrado.'}
+            Se mostrará como Contra Status. El Status General sigue calculándose con la etapa en la que está la gestante.
           </p>
         </CModalBody>
         <CModalFooter>
@@ -5572,14 +5693,15 @@ const SortGes = () => {
           <CModalTitle>La gestante no acudió de nuevo</CModalTitle>
         </CModalHeader>
         <CModalBody>
-          Ya tiene {NO_ACUDIO_LIMIT} o más inasistencias registradas en esta cita. Se registrará esta
-          inasistencia. ¿Qué deseas hacer?
+          Con esta inasistencia la cita se habrá reagendado <strong>{NO_ACUDIO_LIMIT} veces</strong>. Quedará
+          bloqueada: ya no se podrá dar entrada a una nueva fecha ni a nuevas citas en esta sección, solo
+          solicitar el descarte.
         </CModalBody>
         <CModalFooter>
           <CButton color="secondary" variant="outline" onClick={() => setNoAcudioPrompt(null)}>Cancelar</CButton>
-          <CButton color="primary" onClick={() => resolveNoAcudioPrompt('agendar')}>Agendar cita</CButton>
+          <CButton color="primary" variant="outline" onClick={() => resolveNoAcudioPrompt('registrar')}>Registrar inasistencia</CButton>
           <CButton color="danger" className="text-white" onClick={() => resolveNoAcudioPrompt('descarte')}>
-            Solicitar descarte
+            Registrar y solicitar descarte
           </CButton>
         </CModalFooter>
       </CModal>

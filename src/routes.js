@@ -49,6 +49,10 @@ const routes = [
   { path: '/registers', name: 'Registers', element: Registers, requiresBillsAuth: true },
   { path: '/registers/registerForm', name: 'New Register', element: RegisterForm, requiresBillsAuth: true },
   { path: '/registers/registerForm/:id', name: 'Edit Register', element: RegisterForm, requiresBillsAuth: true },
+  // Esquemas de pagos — now under Baby site; the old /progestor addresses keep working
+  { path: '/babysite/payments-gest', name: 'PaymentsGest', element: PaymentsGest },
+  { path: '/babysite/payments-gest/form', name: 'PaymentsGestForm', element: PaymentsGestForm },
+  { path: '/babysite/payments-gest/form/:id', name: 'PaymentsGestForm', element: PaymentsGestForm },
   { path: '/progestor/payments-gest', name: 'PaymentsGest', element: PaymentsGest },
   { path: '/progestor/payments-gest/form', name: 'PaymentsGestForm', element: PaymentsGestForm },
   { path: '/progestor/payments-gest/form/:id', name: 'PaymentsGestForm', element: PaymentsGestForm },

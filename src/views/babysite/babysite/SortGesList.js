@@ -1,23 +1,23 @@
 // src/views/pages/sortGes/sortGesList.js
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useLayoutEffect, useRef } from 'react';
 import {
   CCard, CCardBody, CCol, CContainer, CRow,
   CTable, CTableHead, CTableRow, CTableHeaderCell, CTableBody, CTableDataCell,
   CButton, CFormInput, CFormSelect, CFormLabel, CSpinner, CAlert,
   CInputGroup, CInputGroupText, CBadge,
   CModal, CModalHeader, CModalTitle, CModalBody, CModalFooter,
-  CTabContent, CTabPane,
+  CTabContent, CTabPane, CTooltip,
 } from '@coreui/react';
 import CIcon from '@coreui/icons-react';
 import {
   cilSearch, cilPlus, cilArrowTop, cilArrowBottom,
   cilFile, cilPencil, cilTrash, cilWarning,
   cilUserFemale, cilNotes, cilMedicalCross, cilTask,
-  cilSend, cilClock, cilCheck, cilLockLocked, cilLockUnlocked,
+  cilSend, cilClock, cilCheck, cilLockLocked, cilLockUnlocked, cilInfo,
 } from '@coreui/icons';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../../../services/api';
-import { getIncidenciaCategoria, STATUS_CITA_OPTIONS } from '../../../config/citaPreviaCatalogs';
+import { getIncidenciaCategoria, computeCitaStatus } from '../../../config/citaPreviaCatalogs';
 
 // ─────────────────────────────────────────────────────────────
 // Constants
@@ -166,15 +166,88 @@ const getTratPrevioStatus = (candidate) => {
   return 'en_curso';
 };
 
-// Att. Previa's Dr. Tratante / Próxima Cita / Status cita / Fecha de inicio /
-// Fecha final / Status columns are all read-only, sourced from the
-// candidate's LAST (most recently created) "cita" across ALL Cita Previa
-// sub-tabs — unlike the Admisiones derivations above, this isn't scoped to
-// one sub-tab.
-const getLastCitaPrevia = (candidate) => {
+// Dates behind those three states (same first cita of each sub-tab):
+//   1° Consulta → Fecha cita · Labs → Entrega resultados · Trat previo → Final
+const firstCitaOf = (candidate, subTab) => {
   const rows = candidate?.cita_previa;
-  if (!Array.isArray(rows) || rows.length === 0) return null;
-  return rows[rows.length - 1]; // backend orders by created_at ASC
+  if (!Array.isArray(rows)) return null;
+  return rows.find(r => r.sub_tab === subTab) || null;
+};
+const getPrimeraConsultaDate = (c) => firstCitaOf(c, 'iniciales')?.fecha_cita || '';
+
+// A cita date is "reagendada" when the cita already had a "No acudió"
+// (its history keeps the previous dates); the original date has none.
+const noAcudioList = (cita) => {
+  const v = cita?.no_acudio;
+  if (Array.isArray(v)) return v;
+  if (typeof v === 'string' && v.trim()) { try { const p = JSON.parse(v); return Array.isArray(p) ? p : []; } catch { return []; } }
+  return [];
+};
+const isReagendada = (cita) => noAcudioList(cita).length > 0;
+// Date, plus a small "R" when it is a rescheduled date
+const FechaR = ({ ymd, reagendada, style }) => (
+  <span style={style}>
+    {ymd}
+    {reagendada && (
+      <span className="sortges-r" title="Fecha reagendada (la cita anterior quedó como No acudió)" aria-label="Reagendada">R</span>
+    )}
+  </span>
+);
+const getLabsDate = (c) => firstCitaOf(c, 'iniciales')?.entrega_resultados || '';
+const getTratPrevioDate = (c) => firstCitaOf(c, 'tratamiento_previo')?.final || '';
+
+// A dated state: while its date is today or later, the cell shows the DATE;
+// otherwise (no date, date passed, or Completado) it shows the state label
+// (Programar, Revisar, Completado…). The state stays in the tooltip.
+const ymdOf = (v) => (v ? String(v).split('T')[0] : '');
+const todayYmdStr = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const DatedState = ({ state, states, date, reagendada = false }) => {
+  if (!state) return '—';
+  const label = states[state]?.label || state;
+  const ymd = ymdOf(date);
+  if (state !== 'completado' && ymd && ymd >= todayYmdStr()) {
+    return <span title={label}><FechaR ymd={ymd} reagendada={reagendada} style={{ fontWeight: 600 }} /></span>;
+  }
+  return label;
+};
+
+// Att. Previa: each column linked to the cita of the gestante's Cita Previa
+// (all sub-tabs) where that information really lives:
+//   cita         the one with the closest upcoming Fecha cita; if none is upcoming,
+//                the one with the most recent Fecha cita; else the last created.
+//                Only "citas" (laboratorios have no doctor / appointment status).
+//   Dr. Tratante that cita's doctor; if it has none, the latest cita with a doctor
+//                (Cultivos/Laboratorio has no doctor)
+//   Próxima Cita · Status cita   from that cita
+//   Fecha de inicio · Fecha final  the latest cita with a treatment start / final date
+//   Status       Incidencia category of the latest cita with an incidencia;
+//                otherwise the Status (resultados) of that cita
+const getAttPreviaInfo = (candidate) => {
+  const all = Array.isArray(candidate?.cita_previa) ? candidate.cita_previa : [];
+  if (!all.length) return null;
+  const citas = all.filter(r => (r.tipo || 'cita') !== 'laboratorio');
+  const pool = citas.length ? citas : all;
+  const ymd = (v) => (v ? String(v).split('T')[0] : '');
+  const hoy = todayYmdStr();
+  const conFecha = pool.filter(r => ymd(r.fecha_cita));
+  const proximas = conFecha.filter(r => ymd(r.fecha_cita) >= hoy).sort((a, b) => ymd(a.fecha_cita).localeCompare(ymd(b.fecha_cita)));
+  const pasadas = conFecha.filter(r => ymd(r.fecha_cita) < hoy).sort((a, b) => ymd(b.fecha_cita).localeCompare(ymd(a.fecha_cita)));
+  const cita = proximas[0] || pasadas[0] || pool[pool.length - 1];
+  const lastWith = (pred) => [...all].reverse().find(pred) || null;
+  const conDoctor = cita?.dr_tratante ? cita
+    : lastWith(r => r.dr_tratante && r.motivo !== 'cultivos_laboratorio');
+  const tratamiento = lastWith(r => ymd(r.inicio_tratamiento) || ymd(r.final));
+  const conIncidencia = lastWith(r => r.incidencia);
+  return {
+    cita,
+    drTratante: conDoctor?.dr_tratante || '',
+    inicio: ymd(tratamiento?.inicio_tratamiento),
+    final: ymd(tratamiento?.final),
+    incidencia: conIncidencia?.incidencia || '',
+  };
 };
 
 // Admisiones' "ACO" date is color-coded by proximity to today:
@@ -218,11 +291,11 @@ const CITA_PREVIA_SUBTAB_LABELS = {
 // Past dates are never shown here — "Próxima Act" means next/upcoming.
 const getProximaActInfo = (candidate) => {
   const found = [];
-  const consider = (rawDate, label) => {
+  const consider = (rawDate, label, reagendada = false) => {
     if (!rawDate) return;
     const d = new Date(String(rawDate).split('T')[0]);
     if (isNaN(d.getTime())) return;
-    found.push({ date: d, label });
+    found.push({ date: d, label, reagendada });
   };
 
   const cl = candidate?.checklist;
@@ -256,7 +329,7 @@ const getProximaActInfo = (candidate) => {
 
   (candidate?.cita_previa || []).forEach((cp) => {
     const subLabel = CITA_PREVIA_SUBTAB_LABELS[cp.sub_tab] || cp.sub_tab;
-    consider(cp.fecha_cita, `Cita Previa (${subLabel}): fecha cita`);
+    consider(cp.fecha_cita, `Cita Previa (${subLabel}): fecha cita`, isReagendada(cp));
     consider(cp.inicio_tratamiento, `Cita Previa (${subLabel}): inicio tratamiento`);
     consider(cp.final, `Cita Previa (${subLabel}): final`);
     consider(cp.entrega_resultados, `Cita Previa (${subLabel}): entrega resultados`);
@@ -270,18 +343,6 @@ const getProximaActInfo = (candidate) => {
 
   upcoming.sort((a, b) => a.date - b.date);
   return upcoming[0];
-};
-
-// Mirrors SortGes.js's citaStatusOpts — used to render "Status cita" labels
-// read-only here in Att. Previa.
-const CITA_STATUS_LABELS = {
-  informar_resolucion: 'Informar resolución',
-  agendar:              'Agendar',
-  programado:           'Programado',
-  confirmado:           'Confirmado',
-  remarcar:              'Remarcar',
-  no_acudio:             'No acudió / revisar',
-  completado:            'Completado',
 };
 
 // Mirrors SortGes.js's citaStatusResultadosOpts — used to render Att.
@@ -319,11 +380,21 @@ const ALTA_SEGURO_STATES = [
 // HIM_OPTIONS/PSICO_ENT_OPTIONS above.
 const PSICOLOGIA_SDG_WEEKS = ['12', '16', '20', '22', '26', '32', '34', '35', '36', '37', '38', '39', '40'];
 
-// Catalog of statuses that can land in "Status General" / "Contra Status".
-// Today only "Posible descarte" exists (triggered from the "Indicar
-// posible descarte" button in each of the 5 tabs), but this stays a map
-// so future status types slot in without touching the render logic.
+// Status General / Contra Status — calculated by the backend
+// (backend/services/gescaStatus.js); both always have a value:
+//   General = most advanced active stage (Liberada > Seguros > Atn Previa > Admisión)
+//   Contra  = the other active stage; otherwise Incompleto / Completo (Admisión done:
+//             1° Consulta, Labs, HIM, Trat previo and ACO), or Posible descarte
+//   Contra  = the other active stage; otherwise Incompleto / Completo, or Posible descarte
+// Mirrors SortGes.js's CANDIDATE_STATUS_OPTIONS.
 const CANDIDATE_STATUS_OPTIONS = {
+  admision:          { label: 'Admisión',          bg: '#7b6fb8' },
+  // Contra Status when there is no second stage: how the admission is going
+  incompleto:        { label: 'Incompleto',        bg: '#fd7e14' },
+  completo:          { label: 'Completo',          bg: '#2e7d32' },
+  atn_previa:       { label: 'Atn Previa',       bg: '#a14567' },
+  seguros:          { label: 'Seguros',          bg: '#0d6efd' },
+  liberada:         { label: 'Liberada',         bg: '#198754' },
   posible_descarte: { label: 'Posible descarte', bg: '#dc3545' },
 };
 
@@ -375,8 +446,38 @@ const getIMCInfo = (imc) => {
   return           { label: 'Obesidad',  color: 'danger'    };
 };
 
-const formatPHCAE = (c) =>
-  `${c.partos||0}-${c.hijos||0}-${c.cesareas||0}-${c.abortos||0}-${c.embarazos||0}`;
+// Obstetric history, in the order P-E-A-C-H (Partos-Embarazos-Abortos-Cesáreas-Hijos)
+const formatPEACH = (c) =>
+  `${c.partos||0}-${c.embarazos||0}-${c.abortos||0}-${c.cesareas||0}-${c.hijos||0}`;
+const PEACH_HELP = (
+  <div className="text-start">
+    <div><strong>P</strong> — Partos</div>
+    <div><strong>E</strong> — Embarazos</div>
+    <div><strong>A</strong> — Abortos</div>
+    <div><strong>C</strong> — Cesáreas</div>
+    <div><strong>H</strong> — Hijos</div>
+  </div>
+);
+// Header "P-E-A-C-H" with an (i) bubble explaining each letter
+const PeachHeader = ({ sortConfig, onSort }) => (
+  <SortHeader
+    label={(
+      <span className="d-inline-flex align-items-center gap-1">
+        P-E-A-C-H
+        <CTooltip content={PEACH_HELP} placement="top">
+          <span role="img" tabIndex={0} aria-label="P: Partos, E: Embarazos, A: Abortos, C: Cesáreas, H: Hijos"
+            onClick={e => e.stopPropagation()} style={{ cursor: 'help', color: '#0098b3', display: 'inline-flex' }}>
+            <CIcon icon={cilInfo} size="sm" />
+          </span>
+        </CTooltip>
+      </span>
+    )}
+    sortKey="partos" sortConfig={sortConfig} onSort={onSort} style={{ width: 150 }}
+  />
+);
+
+// Docs / Cons square: green = complete, orange = partial, RED = none
+const countColor = (n, total) => (n === total ? 'success' : n === 0 ? 'danger' : 'warning');
 
 // Counts how many of the given Checklist values are actually filled in
 // (non-empty file URLs, for the "Docs" column)
@@ -581,6 +682,30 @@ const LockToggle = ({ locked, onClick }) => (
 );
 
 // Empty row
+// Vertical scroll limited to MAX_VISIBLE_ROWS registers: the box is as tall as
+// the header plus the first 15 rows (measured, since rows have different
+// heights); more rows scroll inside it with the header fixed on top.
+const MAX_VISIBLE_ROWS = 15;
+const ScrollLimit = ({ active, deps = [], children }) => {
+  const ref = useRef(null);
+  const [maxHeight, setMaxHeight] = useState(null);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box || !active) return;
+    const rows = box.querySelectorAll('tbody > tr');
+    if (rows.length <= MAX_VISIBLE_ROWS) { setMaxHeight(null); return; }
+    const last = rows[MAX_VISIBLE_ROWS - 1];
+    const boxTop = box.getBoundingClientRect().top - box.scrollTop;
+    setMaxHeight(Math.ceil(last.getBoundingClientRect().bottom - boxTop) + 2);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, ...deps]);
+  return (
+    <div ref={ref} className="sortges-scroll" style={maxHeight ? { maxHeight } : undefined}>
+      {children}
+    </div>
+  );
+};
+
 const EmptyRow = ({ colSpan, searchTerm }) => (
   <CTableRow>
     <CTableDataCell colSpan={colSpan} className="text-center py-5 text-muted">
@@ -594,41 +719,26 @@ const EmptyRow = ({ colSpan, searchTerm }) => (
 // ─────────────────────────────────────────────────────────────
 
 const DataGescaTable = ({ rows, sortConfig, onSort, onEdit, onDelete, searchTerm }) => (
-  <CTable hover striped align="middle" responsive className="nowrap-table">
+  <CTable hover striped align="middle" className="nowrap-table mb-0">
     <CTableHead color="light">
       <CTableRow>
-        <SortHeader label="Nombre"       sortKey="nombre_completo"  sortConfig={sortConfig} onSort={onSort} />
-        <SortHeader label="Apellido"     sortKey="apellido"         sortConfig={sortConfig} onSort={onSort} />
+        <SortHeader label="Nombre completo" sortKey="nombre_completo"  sortConfig={sortConfig} onSort={onSort} />
         <SortHeader label="Edad"         sortKey="fecha_nacimiento" sortConfig={sortConfig} onSort={onSort} style={{ width: 60 }} />
         <CTableHeaderCell style={{ width: 130 }}>IMC</CTableHeaderCell>
-        <SortHeader label="P-H-C-A-E"    sortKey="partos"           sortConfig={sortConfig} onSort={onSort} style={{ width: 130 }} />
+        <PeachHeader sortConfig={sortConfig} onSort={onSort} />
         <SortHeader label="(RH)"         sortKey="tipo_sangre"      sortConfig={sortConfig} onSort={onSort} style={{ width: 60 }} />
-        <CTableHeaderCell title="Archivo de documentación (Checklist)">Docs</CTableHeaderCell>
-        <CTableHeaderCell title="Consentimientos formados (Checklist)">Cons</CTableHeaderCell>
         <CTableHeaderCell title="Selección en Consentimientos formados (Checklist)">Selección</CTableHeaderCell>
         <CTableHeaderCell>Esquema</CTableHeaderCell>
         <SortHeader label="Prog" sortKey="programa" sortConfig={sortConfig} onSort={onSort} style={{ width: 70 }} title="Programa (1° o 2°)" />
-        <CTableHeaderCell title="Primer status registrado (ej. Posible descarte)">Status General</CTableHeaderCell>
-        <CTableHeaderCell title="Segundo status registrado, si ya existía uno">Contra Status</CTableHeaderCell>
+        <CTableHeaderCell title="Etapa más avanzada en la que está la gestante (se calcula sola)">Status General</CTableHeaderCell>
+        <CTableHeaderCell title="Segunda etapa en la que está al mismo tiempo; si no hay, si la admisión está Incompleta o Completa; o Posible descarte">Contra Status</CTableHeaderCell>
         <CTableHeaderCell style={{ width: 80 }}>Acciones</CTableHeaderCell>
       </CTableRow>
     </CTableHead>
     <CTableBody>
-      {rows.length === 0 ? <EmptyRow colSpan={14} searchTerm={searchTerm} /> : rows.map(c => {
+      {rows.length === 0 ? <EmptyRow colSpan={11} searchTerm={searchTerm} /> : rows.map(c => {
         const imc     = calculateIMC(c.peso, c.altura);
         const imcInfo = getIMCInfo(imc);
-        // Nombre = first word only, Apellido = last word only (middle names, if any, are dropped)
-        const parts   = (c.nombre_completo || '').trim().split(/\s+/).filter(Boolean);
-        const nombre   = parts[0] || '-';
-        const apellido = parts.length > 1 ? parts[parts.length - 1] : '-';
-        const docsCount = countFilled(
-          c.certificado_nacimiento_url, c.curp_url,
-          c.comprobante_domicilio_url, c.poliza_seguro_url
-        );
-        const consCount = countTrue(
-          c.consentimiento_informado, c.consentimiento_transferencia,
-          c.aviso_privacidad, c.informacion_personal
-        );
         const seleccion = getSeleccion(c);
         const progInfo = PROGRAMA_OPTIONS[c.programa];
         const statusGeneralInfo = CANDIDATE_STATUS_OPTIONS[c.status_general];
@@ -637,9 +747,8 @@ const DataGescaTable = ({ rows, sortConfig, onSort, onEdit, onDelete, searchTerm
           <CTableRow key={c.id}>
             <CTableDataCell>
               <Link to={`/babysite/sortGes/${c.id}`} className="text-decoration-none"
-                style={{ color: '#5856d6', fontWeight: 500 }}>{nombre}</Link>
+                style={{ color: '#5856d6', fontWeight: 500 }}>{c.nombre_completo || '-'}</Link>
             </CTableDataCell>
-            <CTableDataCell>{apellido}</CTableDataCell>
             <CTableDataCell>
               <strong style={{ color: calculateAge(c.fecha_nacimiento) > 35 ? '#dc3545' : '#0098b3' }}>
                 {calculateAge(c.fecha_nacimiento)}
@@ -652,19 +761,9 @@ const DataGescaTable = ({ rows, sortConfig, onSort, onEdit, onDelete, searchTerm
               </div>
             </CTableDataCell>
             <CTableDataCell>
-              <span style={{ color: '#d97ea1', fontWeight: 600 }}>{formatPHCAE(c)}</span>
+              <span style={{ color: '#d97ea1', fontWeight: 600 }}>{formatPEACH(c)}</span>
             </CTableDataCell>
             <CTableDataCell>{c.tipo_sangre || '-'}</CTableDataCell>
-            <CTableDataCell>
-              <CBadge color={docsCount === 4 ? 'success' : docsCount === 0 ? 'secondary' : 'warning'}>
-                {docsCount}/4
-              </CBadge>
-            </CTableDataCell>
-            <CTableDataCell>
-              <CBadge color={consCount === 4 ? 'success' : consCount === 0 ? 'secondary' : 'warning'}>
-                {consCount}/4
-              </CBadge>
-            </CTableDataCell>
             <CTableDataCell>{seleccion}</CTableDataCell>
             <CTableDataCell>{seleccion}</CTableDataCell>
             <CTableDataCell>
@@ -701,14 +800,16 @@ const AdmisionesTable = ({
   const getField = (candidateId, field) => fieldValues[`${candidateId}_${field}`] || '';
 
   return (
-    <CTable hover striped align="middle" responsive className="nowrap-table">
+    <CTable hover striped align="middle" className="nowrap-table mb-0">
       <CTableHead color="light">
         <CTableRow>
           <CTableHeaderCell style={{ width: 140 }} rowSpan={2}>RESP</CTableHeaderCell>
           <CTableHeaderCell style={{ width: 60 }} rowSpan={2}>Qt (i)</CTableHeaderCell>
-          <SortHeader label="Nombre"   sortKey="nombre_completo" sortConfig={sortConfig} onSort={onSort} rowSpan={2} />
-          <SortHeader label="Apellido" sortKey="apellido"        sortConfig={sortConfig} onSort={onSort} rowSpan={2} />
+          <SortHeader label="Nombre completo" sortKey="nombre_completo" sortConfig={sortConfig} onSort={onSort} rowSpan={2} />
           <CTableHeaderCell rowSpan={2}>Vínculo</CTableHeaderCell>
+          <CTableHeaderCell rowSpan={2} title="Archivo de documentación (Checklist)">Docs</CTableHeaderCell>
+          <CTableHeaderCell rowSpan={2} title="Consentimientos formados (Checklist)">Cons</CTableHeaderCell>
+          <CTableHeaderCell rowSpan={2} title="Se definirá más adelante">Plática inicial</CTableHeaderCell>
           <CTableHeaderCell rowSpan={2} style={{ width: 190 }}>Próxima Act</CTableHeaderCell>
           <CTableHeaderCell colSpan={2} className="text-center">Psicología</CTableHeaderCell>
           <CTableHeaderCell rowSpan={2}>1° Consulta</CTableHeaderCell>
@@ -725,10 +826,7 @@ const AdmisionesTable = ({
         </CTableRow>
       </CTableHead>
       <CTableBody>
-        {rows.length === 0 ? <EmptyRow colSpan={15} searchTerm={searchTerm} /> : rows.map(c => {
-          const parts    = (c.nombre_completo || '').trim().split(' ');
-          const apellido = parts.length > 1 ? parts.slice(-1)[0] : '-';
-          const nombre   = parts.length > 1 ? parts.slice(0, -1).join(' ') : parts[0] || '-';
+        {rows.length === 0 ? <EmptyRow colSpan={17} searchTerm={searchTerm} /> : rows.map(c => {
 
           return (
             <CTableRow key={c.id}>
@@ -738,12 +836,32 @@ const AdmisionesTable = ({
               <CTableDataCell className="text-center">—</CTableDataCell>
               <CTableDataCell>
                 <Link to={`/babysite/sortGes/${c.id}`} className="text-decoration-none"
-                  style={{ color: '#5856d6', fontWeight: 500 }}>{nombre}</Link>
+                  style={{ color: '#5856d6', fontWeight: 500 }}>{c.nombre_completo || '-'}</Link>
               </CTableDataCell>
-              <CTableDataCell>{apellido}</CTableDataCell>
 
               {/* Vínculo — read-only; set at candidate creation/edit time, not per-tab */}
               <CTableDataCell>{c.vinculo || '—'}</CTableDataCell>
+
+              {/* Docs / Cons — Checklist (Archivo de documentación / Consentimientos formados); red = none */}
+              {(() => {
+                const docsCount = countFilled(
+                  c.certificado_nacimiento_url, c.curp_url,
+                  c.comprobante_domicilio_url, c.poliza_seguro_url
+                );
+                const consCount = countTrue(
+                  c.consentimiento_informado, c.consentimiento_transferencia,
+                  c.aviso_privacidad, c.informacion_personal
+                );
+                return (
+                  <>
+                    <CTableDataCell><CBadge color={countColor(docsCount, 4)}>{docsCount}/4</CBadge></CTableDataCell>
+                    <CTableDataCell><CBadge color={countColor(consCount, 4)}>{consCount}/4</CBadge></CTableDataCell>
+                  </>
+                );
+              })()}
+
+              {/* Plática inicial — content to be defined */}
+              <CTableDataCell className="text-center text-muted">—</CTableDataCell>
 
               {/* Próxima Act — read-only, the closest upcoming date across
                   Checklist, Psico Social, Seguro Med and Cita Previa,
@@ -754,7 +872,7 @@ const AdmisionesTable = ({
                   if (!info) return '—';
                   return (
                     <div style={{ lineHeight: 1.25 }}>
-                      <div style={{ fontWeight: 600 }}>{info.date.toISOString().split('T')[0]}</div>
+                      <div><FechaR ymd={info.date.toISOString().split('T')[0]} reagendada={info.reagendada} style={{ fontWeight: 600 }} /></div>
                       <div className="text-muted" style={{ fontSize: '0.7rem' }}>{info.label}</div>
                     </div>
                   );
@@ -776,13 +894,14 @@ const AdmisionesTable = ({
               {/* 1° Consulta — read-only, derived from the candidate's first
                   "cita" in Cita Previa > Iniciales (see getPrimeraConsultaStatus) */}
               <CTableDataCell>
-                {CONSULTA_LABS_STATES[getPrimeraConsultaStatus(c)]?.label || '—'}
+                <DatedState state={getPrimeraConsultaStatus(c)} states={CONSULTA_LABS_STATES} date={getPrimeraConsultaDate(c)}
+                  reagendada={isReagendada(firstCitaOf(c, 'iniciales'))} />
               </CTableDataCell>
 
               {/* Labs — read-only, derived from the same first "cita"'s
                   Entrega resultados date + Status (see getLabsStatus) */}
               <CTableDataCell>
-                {CONSULTA_LABS_STATES[getLabsStatus(c)]?.label || '—'}
+                <DatedState state={getLabsStatus(c)} states={CONSULTA_LABS_STATES} date={getLabsDate(c)} />
               </CTableDataCell>
 
               {/* HIM — read-only, linked to the candidate's most recent
@@ -794,7 +913,7 @@ const AdmisionesTable = ({
               {/* Trat previo — read-only, derived from the candidate's first
                   "cita" in Cita Previa > Tratamiento previo (see getTratPrevioStatus) */}
               <CTableDataCell>
-                {TRAT_PREVIO_STATES[getTratPrevioStatus(c)]?.label || '—'}
+                <DatedState state={getTratPrevioStatus(c)} states={TRAT_PREVIO_STATES} date={getTratPrevioDate(c)} />
               </CTableDataCell>
 
               {/* ACO — read-only, sourced from "Fecha inicio ACO" in Alta Gesca
@@ -836,13 +955,12 @@ const AttPreviaTable = ({
   const getField = (candidateId, field) => fieldValues[`${candidateId}_${field}`] || '';
 
   return (
-    <CTable hover striped align="middle" responsive className="nowrap-table">
+    <CTable hover striped align="middle" className="nowrap-table mb-0">
       <CTableHead color="light">
         <CTableRow>
           <CTableHeaderCell style={{ width: 140 }}>RESP</CTableHeaderCell>
           <CTableHeaderCell style={{ width: 60 }}>Qt (i)</CTableHeaderCell>
-          <SortHeader label="Nombre"   sortKey="nombre_completo" sortConfig={sortConfig} onSort={onSort} />
-          <SortHeader label="Apellido" sortKey="apellido"        sortConfig={sortConfig} onSort={onSort} />
+          <SortHeader label="Nombre completo" sortKey="nombre_completo" sortConfig={sortConfig} onSort={onSort} />
           <CTableHeaderCell>Dr. Tratante</CTableHeaderCell>
           <CTableHeaderCell style={{ width: 130 }}>Próxima Cita</CTableHeaderCell>
           <CTableHeaderCell>Status cita</CTableHeaderCell>
@@ -854,12 +972,10 @@ const AttPreviaTable = ({
         </CTableRow>
       </CTableHead>
       <CTableBody>
-        {rows.length === 0 ? <EmptyRow colSpan={12} searchTerm={searchTerm} /> : rows.map(c => {
-          const parts    = (c.nombre_completo || '').trim().split(' ');
-          const apellido = parts.length > 1 ? parts.slice(-1)[0] : '-';
-          const nombre   = parts.length > 1 ? parts.slice(0, -1).join(' ') : parts[0] || '-';
+        {rows.length === 0 ? <EmptyRow colSpan={11} searchTerm={searchTerm} /> : rows.map(c => {
           const locked   = getField(c.id, 'bloqueo') === 'true';
-          const lastCita = getLastCitaPrevia(c);
+          const info     = getAttPreviaInfo(c);
+          const lastCita = info?.cita || null;
 
           return (
             <CTableRow key={c.id}>
@@ -869,36 +985,34 @@ const AttPreviaTable = ({
               <CTableDataCell className="text-center">—</CTableDataCell>
               <CTableDataCell>
                 <Link to={`/babysite/sortGes/${c.id}`} className="text-decoration-none"
-                  style={{ color: '#5856d6', fontWeight: 500 }}>{nombre}</Link>
-              </CTableDataCell>
-              <CTableDataCell>{apellido}</CTableDataCell>
-
-              {/* Dr. Tratante — read-only, sourced from the candidate's last
-                  Cita Previa register (Médico Tratante) */}
-              <CTableDataCell>{lastCita?.dr_tratante || '—'}</CTableDataCell>
-
-              {/* Próxima Cita — read-only, sourced from the last cita's Fecha Cita */}
-              <CTableDataCell>
-                {lastCita?.fecha_cita ? String(lastCita.fecha_cita).split('T')[0] : '—'}
+                  style={{ color: '#5856d6', fontWeight: 500 }}>{c.nombre_completo || '-'}</Link>
               </CTableDataCell>
 
-              {/* Status cita — read-only, sourced from the last cita's Status cita */}
+              {/* Dr. Tratante — read-only (getAttPreviaInfo) */}
+              <CTableDataCell>{info?.drTratante || '—'}</CTableDataCell>
+
+              {/* Próxima Cita — read-only, the closest upcoming Fecha cita (getAttPreviaInfo) */}
               <CTableDataCell>
-                {lastCita?.status
-                  ? (STATUS_CITA_OPTIONS.find(o => o.value === lastCita.status)?.label
-                    || CITA_STATUS_LABELS[lastCita.status] || lastCita.status)
+                {lastCita?.fecha_cita
+                  ? <FechaR ymd={String(lastCita.fecha_cita).split('T')[0]} reagendada={isReagendada(lastCita)} />
                   : '—'}
               </CTableDataCell>
 
-              {/* Fecha de inicio — read-only, sourced from the last cita's Inicio Tratamiento */}
+              {/* Status cita — read-only, of that same cita, with the Cita Previa
+                  rules (computeCitaStatus): the date while it is upcoming (+ R
+                  when reagendada), Completada, Reagendar or Por agendar */}
               <CTableDataCell>
-                {lastCita?.inicio_tratamiento ? String(lastCita.inicio_tratamiento).split('T')[0] : '—'}
+                {(() => {
+                  if (!lastCita) return '—';
+                  const st = computeCitaStatus(lastCita);
+                  if (st.date) return <FechaR ymd={st.date} reagendada={st.reagendada} style={{ fontWeight: 600 }} />;
+                  return <span style={{ color: st.color === 'danger' ? '#dc3545' : st.color === 'success' ? '#198754' : undefined, fontWeight: 600 }}>{st.label}</span>;
+                })()}
               </CTableDataCell>
 
-              {/* Fecha final — read-only, sourced from the last cita's Final */}
-              <CTableDataCell>
-                {lastCita?.final ? String(lastCita.final).split('T')[0] : '—'}
-              </CTableDataCell>
+              {/* Fecha de inicio / Fecha final — read-only, the latest cita with a treatment */}
+              <CTableDataCell>{info?.inicio || '—'}</CTableDataCell>
+              <CTableDataCell>{info?.final || '—'}</CTableDataCell>
 
               {/* Bloqueo — lock/unlock toggle */}
               <CTableDataCell className="text-center">
@@ -908,12 +1022,12 @@ const AttPreviaTable = ({
                 />
               </CTableDataCell>
 
-              {/* Status — read-only, from the last cita: the category of its
-                  Incidencia ("Si tratable" / "Posible descarte"). Older citas
-                  without incidencia keep showing their status_resultados. */}
+              {/* Status — read-only: the category of the latest Incidencia
+                  ("Si tratable" / "Posible descarte"); without incidencias,
+                  the Status (resultados) of the cita above. */}
               <CTableDataCell>
                 {(() => {
-                  const cat = getIncidenciaCategoria(lastCita?.incidencia);
+                  const cat = getIncidenciaCategoria(info?.incidencia);
                   if (cat) return <CBadge color={cat.color}>{cat.label}</CBadge>;
                   return lastCita?.status_resultados
                     ? (CITA_STATUS_RESULTADOS_LABELS[lastCita.status_resultados] || lastCita.status_resultados)
@@ -938,16 +1052,15 @@ const PsicologiaTable = ({
   fieldValues, onFieldChange,
 }) => {
   const getField = (candidateId, field) => fieldValues[`${candidateId}_${field}`] || '';
-  const emptyColSpan = 9 + PSICOLOGIA_SDG_WEEKS.length; // RESP,Qt,Nombre,Apellido,Status,Fecha,Estado,Entrevista,Acciones + SDG weeks
+  const emptyColSpan = 8 + PSICOLOGIA_SDG_WEEKS.length; // RESP,Qt,Nombre completo,Status,Fecha,Estado,Entrevista,Acciones + SDG weeks
 
   return (
-    <CTable hover striped align="middle" responsive className="nowrap-table">
+    <CTable hover striped align="middle" className="nowrap-table mb-0">
       <CTableHead color="light">
         <CTableRow>
           <CTableHeaderCell style={{ width: 140 }} rowSpan={2}>RESP</CTableHeaderCell>
           <CTableHeaderCell style={{ width: 60 }} rowSpan={2}>Qt (i)</CTableHeaderCell>
-          <SortHeader label="Nombre"   sortKey="nombre_completo" sortConfig={sortConfig} onSort={onSort} rowSpan={2} />
-          <SortHeader label="Apellido" sortKey="apellido"        sortConfig={sortConfig} onSort={onSort} rowSpan={2} />
+          <SortHeader label="Nombre completo" sortKey="nombre_completo" sortConfig={sortConfig} onSort={onSort} rowSpan={2} />
           <SortHeader label="Status"   sortKey="status"          sortConfig={sortConfig} onSort={onSort} rowSpan={2} style={{ width: 110 }} />
           <CTableHeaderCell colSpan={2} className="text-center">Psicométrico</CTableHeaderCell>
           <CTableHeaderCell rowSpan={2}>Entrevista</CTableHeaderCell>
@@ -966,9 +1079,6 @@ const PsicologiaTable = ({
       <CTableBody>
         {rows.length === 0 ? <EmptyRow colSpan={emptyColSpan} searchTerm={searchTerm} /> : rows.map(c => {
           const stInfo   = STATUS_OPTIONS[c.status] || { label: c.status, color: 'secondary' };
-          const parts    = (c.nombre_completo || '').trim().split(' ');
-          const apellido = parts.length > 1 ? parts.slice(-1)[0] : '-';
-          const nombre   = parts.length > 1 ? parts.slice(0, -1).join(' ') : parts[0] || '-';
           return (
             <CTableRow key={c.id}>
               <CTableDataCell>
@@ -977,9 +1087,8 @@ const PsicologiaTable = ({
               <CTableDataCell className="text-center">—</CTableDataCell>
               <CTableDataCell>
                 <Link to={`/babysite/sortGes/${c.id}`} className="text-decoration-none"
-                  style={{ color: '#5856d6', fontWeight: 500 }}>{nombre}</Link>
+                  style={{ color: '#5856d6', fontWeight: 500 }}>{c.nombre_completo || '-'}</Link>
               </CTableDataCell>
-              <CTableDataCell>{apellido}</CTableDataCell>
               <CTableDataCell>
                 <CBadge color={stInfo.color} style={{ fontSize: '0.75rem' }}>{stInfo.label}</CBadge>
               </CTableDataCell>
@@ -1157,7 +1266,7 @@ const SortGesList = () => {
   // field still edited directly here). Dr. Tratante / Próxima Cita / Status
   // cita / Fecha de inicio / Fecha final / Status are all now read-only,
   // derived from the candidate's last Cita Previa register (see
-  // getLastCitaPrevia). No backend column for Bloqueo yet, so it's
+  // getAttPreviaInfo). No backend column for Bloqueo yet, so it's
   // session-only — keyed by `${candidateId}_${field}`.
   const [attPreviaFields, setAttPreviaFields] = useState({});
 
@@ -1645,9 +1754,12 @@ const SortGesList = () => {
           {/* Tab content */}
           <CTabContent>
             <CTabPane visible={activeTab === 'data-gesca'}>
-              <DataGescaTable   {...tableProps} />
+              <ScrollLimit active={activeTab === 'data-gesca'} deps={[filtered]}>
+                <DataGescaTable   {...tableProps} />
+              </ScrollLimit>
             </CTabPane>
             <CTabPane visible={activeTab === 'admisiones'}>
+              <ScrollLimit active={activeTab === 'admisiones'} deps={[filtered, candidates]}>
               <AdmisionesTable
                 {...tableProps}
                 tabId="admisiones"
@@ -1656,22 +1768,27 @@ const SortGesList = () => {
                 onSendSeguro={handleSendSeguro}
                 sendingSeguroId={sendingSeguroId}
               />
+              </ScrollLimit>
             </CTabPane>
             <CTabPane visible={activeTab === 'att-previa'}>
+              <ScrollLimit active={activeTab === 'att-previa'} deps={[filtered, candidates]}>
               <AttPreviaTable
                 {...tableProps}
                 tabId="att-previa"
                 fieldValues={attPreviaFields}
                 onFieldChange={handleAttPreviaFieldChange}
               />
+              </ScrollLimit>
             </CTabPane>
             <CTabPane visible={activeTab === 'psicologia'}>
+              <ScrollLimit active={activeTab === 'psicologia'} deps={[filtered, candidates]}>
               <PsicologiaTable
                 {...tableProps}
                 tabId="psicologia"
                 fieldValues={psicologiaFields}
                 onFieldChange={handlePsicologiaFieldChange}
               />
+              </ScrollLimit>
             </CTabPane>
           </CTabContent>
         </CCardBody>
@@ -1778,6 +1895,15 @@ const SortGesList = () => {
           white-space: nowrap;
           vertical-align: middle;
         }
+        /* "R" = reagendada (rescheduled date) */
+        .sortges-r {
+          display: inline-flex; align-items: center; justify-content: center; margin-left: 5px;
+          width: 16px; height: 16px; border-radius: 3px; background: #fd7e14; color: #fff;
+          font-size: .65rem; font-weight: 800; vertical-align: middle;
+        }
+        /* Vertical scroll limited to 15 registers (ScrollLimit), header fixed on top */
+        .sortges-scroll { overflow: auto; }
+        .sortges-scroll thead { position: sticky; top: 0; z-index: 2; }
 
         /* ── Icon tabs ─────────────────────────────────────── */
         .sortges-icon-tabs {

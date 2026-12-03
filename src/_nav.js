@@ -48,14 +48,6 @@ const _nav = [
       },
       {
         component: CNavItem,
-        name: 'Esquemas de pagos',
-        to: '/progestor/payments-gest',
-        className: 'sidebar-component',
-        state: 'enabled',
-        permission: PERMISSIONS.LIST_PAYMENTS, // access_5
-      },
-      {
-        component: CNavItem,
         name: 'Notas pendientes',
         to: '/progestor/notes',
         className: 'sidebar-component',
@@ -122,6 +114,14 @@ const _nav = [
         to: '/babysite/programas',
         className: 'sidebar-component',
         permission: PERMISSIONS.LIST_PROGRAMS, // access_96 — below Sort_DONA
+      },
+      {
+        component: CNavItem,
+        name: 'Esquemas de pagos',
+        to: '/babysite/payments-gest',
+        className: 'sidebar-component',
+        state: 'enabled',
+        permission: PERMISSIONS.LIST_PAYMENTS, // access_5 — moved from Progestor
       },
       {
         component: CNavItem,

@@ -209,7 +209,7 @@ const PaymentsGest = () => {
   // ── Edit handlers ──────────────────────────────────────────────────────────
   const handleViewClick = (payment) => {
     if (!paymentsPerms.edit.editable) return;
-    navigate(`/progestor/payments-gest/form/${payment.id}`);
+    navigate(`/babysite/payments-gest/form/${payment.id}`);
   };
 
   // ── Delete handlers ────────────────────────────────────────────────────────
@@ -343,7 +343,7 @@ const PaymentsGest = () => {
             <CButton
               color="primary"
               className="app-button"
-              onClick={() => paymentsPerms.create.editable && navigate('/progestor/payments-gest/form')}
+              onClick={() => paymentsPerms.create.editable && navigate('/babysite/payments-gest/form')}
               disabled={!paymentsPerms.create.editable}
               style={!paymentsPerms.create.editable ? { opacity: 0.6, cursor: 'not-allowed' } : {}}
               title={!paymentsPerms.create.editable ? 'Solo lectura - No puedes crear esquemas' : ''}

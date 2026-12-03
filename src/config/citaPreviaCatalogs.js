@@ -154,24 +154,36 @@ export const STATUS_CITA_OPTIONS = [
 ];
 
 // ── "Status" (automatic) ─────────────────────────────────────────────────────
-// ⚠ PROVISIONAL RULES — change only here.
-//   Completada (status cita) → Completada
-//   no date                  → Por agendar
-//   date in the future       → Programada
-//   date is today            → Hoy
-//   date passed              → Pendiente de cierre (not marked completed)
+// Change the rules only here (used by the Cita Previa form and the Sort_GESCA list).
+//   date today or later                               → the DATE itself
+//                                                       (+ "R" when it is reagendada);
+//                                                       never "Completada", even if
+//                                                       Status cita says so
+//   Status cita "Completada" (date passed or no date) → Completada
+//   date passed (no "No acudió" for it)               → Completada
+//   no date, after a "No acudió"                      → Reagendar
+//   no date, never scheduled                          → Por agendar
+// "No acudió" moves the date to the history and clears it, so a passed date
+// still in the cita means the gestante did attend. A cita is "reagendada"
+// when its history has at least one "No acudió".
+// Returns { label, color, date ('' or YYYY-MM-DD), reagendada }.
 const todayYmd = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 export const computeCitaStatus = (cita) => {
-  if (cita?.status === 'completado') return { label: 'Completada', color: 'success' };
+  const reagendada = parseNoAcudio(cita?.no_acudio).length > 0;
+  const base = { date: '', reagendada };
   const fecha = String(cita?.fecha_cita || '').slice(0, 10);
-  if (!fecha) return { label: 'Por agendar', color: 'secondary' };
-  const hoy = todayYmd();
-  if (fecha > hoy) return { label: 'Programada', color: 'info' };
-  if (fecha === hoy) return { label: 'Hoy', color: 'warning' };
-  return { label: 'Pendiente de cierre', color: 'danger' };
+  // The date has not passed → the date, never "Completada"
+  if (fecha && fecha >= todayYmd()) return { ...base, label: fecha, color: 'info', date: fecha };
+  if (cita?.status === 'completado') return { ...base, label: 'Completada', color: 'success' };
+  if (!fecha) {
+    return reagendada
+      ? { ...base, label: 'Reagendar', color: 'danger' }
+      : { ...base, label: 'Por agendar', color: 'secondary' };
+  }
+  return { ...base, label: 'Completada', color: 'success' };   // date passed, she attended
 };
 
 // ── "No acudió" ──────────────────────────────────────────────────────────────

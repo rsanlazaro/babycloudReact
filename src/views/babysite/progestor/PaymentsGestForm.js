@@ -2174,7 +2174,7 @@ const PaymentsGestForm = () => {
         const res = await api.post('/api/payments-gest', payload, { withCredentials: true });
         const newId = res.data.id || res.data.data?.id;
         recordIdRef.current = newId;
-        window.history.replaceState(null, '', `/progestor/payments-gest/form/${newId}`);
+        window.history.replaceState(null, '', `/babysite/payments-gest/form/${newId}`);
         setSchemeLocked(true);
 
         // The backend also creates (or links) the SORT_GES register for this CURP
@@ -2249,7 +2249,7 @@ const PaymentsGestForm = () => {
                 ? 'No tienes permiso para editar registros de pagos.'
                 : 'No tienes permiso para crear nuevos registros de pagos.'}
             </p>
-            <CButton color="primary" onClick={() => navigate('/progestor/payments-gest')}>
+            <CButton color="primary" onClick={() => navigate('/babysite/payments-gest')}>
               Volver al listado
             </CButton>
           </CCardBody>
@@ -2431,7 +2431,7 @@ const PaymentsGestForm = () => {
       {/* Action bar */}
       <CRow className="mb-4 align-items-center">
         <CCol>
-          <CButton color="secondary" variant="outline" onClick={() => navigate('/progestor/payments-gest')} className="me-3">
+          <CButton color="secondary" variant="outline" onClick={() => navigate('/babysite/payments-gest')} className="me-3">
             <CIcon icon={cilArrowLeft} className="me-2" />Volver a Esquemas
           </CButton>
         </CCol>
@@ -2642,7 +2642,7 @@ const PaymentsGestForm = () => {
                   <div className="small text-danger mt-1 d-flex align-items-center gap-2 flex-wrap">
                     <span><CIcon icon={cilWarning} size="sm" /> Ya existe un esquema con esta CURP: <strong>{curpDuplicate.gesca || `#${curpDuplicate.id}`}</strong></span>
                     <CButton size="sm" color="danger" variant="outline" style={{ padding: '0 8px' }}
-                      onClick={() => window.location.assign(`/progestor/payments-gest/form/${curpDuplicate.id}`)}>
+                      onClick={() => window.location.assign(`/babysite/payments-gest/form/${curpDuplicate.id}`)}>
                       Abrir esquema existente
                     </CButton>
                   </div>
