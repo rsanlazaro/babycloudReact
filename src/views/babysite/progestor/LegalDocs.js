@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
     CCard,
@@ -10,9 +10,14 @@ import {
     CButton,
     CSpinner,
     CAlert,
+    CModal,
+    CModalHeader,
+    CModalTitle,
+    CModalBody,
+    CModalFooter,
 } from '@coreui/react';
 import CIcon from '@coreui/icons-react';
-import { cilArrowLeft, cilCloudDownload, cilFile, cilBan, cilLockLocked } from '@coreui/icons';
+import { cilArrowLeft, cilCloudDownload, cilFile, cilBan, cilLockLocked, cilPrint } from '@coreui/icons';
 import { jsPDF } from 'jspdf';
 import * as pdfjsLib from 'pdfjs-dist';
 import { logActivity } from '../../../utils/activityLog';
@@ -156,7 +161,7 @@ async function renderPageToCanvas(pdfPage, scale = 2) {
  *  1. Fetch the original PDF
  *  2. Render every page to canvas via PDF.js
  *  3. Re-assemble with jsPDF and stamp the watermark footer
- *  4. Return a Blob URL ready for window.open()
+ *  4. Return a Blob URL ready for the embedded preview
  */
 async function buildWatermarkedPdfUrl(fileUrl) {
     // 1. Fetch bytes
@@ -252,6 +257,8 @@ const LegalDocs = () => {
     const navigate = useNavigate();
     const [loading, setLoading] = useState({});
     const [errors, setErrors] = useState({});
+    const [preview, setPreview] = useState(null);   // { doc, url } — embedded PDF preview
+    const previewFrameRef = useRef(null);
     const { legalDocs } = usePermissions();
 
     // Page-level access (access_84): 0 = hidden, 1 = view only, 2 = can generate
@@ -274,22 +281,6 @@ const LegalDocs = () => {
         setLoading((prev) => ({ ...prev, [doc.id]: true }));
         setErrors((prev) => ({ ...prev, [doc.id]: null }));
 
-        // Open the preview tab RIGHT NOW, while the click still counts as the
-        // user's action. Large documents (e.g. Esquema 450k) take several seconds
-        // to stamp; opening the tab only after that made the browser block it as
-        // a popup, and the document was downloaded instead of previewed.
-        let tab = null;
-        try {
-            tab = window.open('', '_blank');
-            if (tab) {
-                tab.document.title = `Generando ${doc.title}…`;
-                tab.document.body.style.cssText = 'font-family: system-ui, sans-serif; padding: 32px; color: #444;';
-                tab.document.body.textContent = `Generando "${doc.title}"… espera unos segundos.`;
-            }
-        } catch {
-            tab = null;
-        }
-
         try {
             const blobUrl = await buildWatermarkedPdfUrl(doc.file);
 
@@ -300,30 +291,51 @@ const LegalDocs = () => {
                 metadata: { documentId: doc.id, documentTitle: doc.title },
             });
 
-            // Show it in the tab opened on click — the browser PDF viewer lets the
-            // user preview, print or save it
-            if (tab && !tab.closed) {
-                tab.location.href = blobUrl;
-                // Free memory after 2 min (the viewer has loaded the PDF by then)
-                setTimeout(() => URL.revokeObjectURL(blobUrl), 120_000);
-            } else {
-                // Popups blocked in this browser → direct download as fallback
-                const a = document.createElement('a');
-                a.href = blobUrl;
-                a.download = `${doc.id}-${getTodayFormatted().replace(/\//g, '-')}.pdf`;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                setTimeout(() => URL.revokeObjectURL(blobUrl), 5_000);
-            }
+            // Preview inside the page (no new tab), with Descargar / Imprimir
+            setPreview({ doc, url: blobUrl });
         } catch (err) {
-            if (tab && !tab.closed) tab.close();
             setErrors((prev) => ({
                 ...prev,
                 [doc.id]: err.message || 'Error desconocido al generar el documento.',
             }));
         } finally {
             setLoading((prev) => ({ ...prev, [doc.id]: false }));
+        }
+    };
+
+    // ── Embedded preview ──
+    const previewFileName = (doc) => `${doc.id}-${getTodayFormatted().replace(/\//g, '-')}.pdf`;
+
+    const closePreview = () => {
+        if (preview?.url) URL.revokeObjectURL(preview.url);
+        setPreview(null);
+    };
+
+    const downloadPreview = () => {
+        if (!preview) return;
+        const a = document.createElement('a');
+        a.href = preview.url;
+        a.download = previewFileName(preview.doc);
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        logActivity({
+            activityType: 'download',
+            entityType: 'progestor',
+            description: `Descargó documento legal: ${preview.doc.title}`,
+            metadata: { documentId: preview.doc.id, documentTitle: preview.doc.title },
+        });
+    };
+
+    const printPreview = () => {
+        try {
+            const win = previewFrameRef.current?.contentWindow;
+            win.focus();
+            win.print();
+        } catch {
+            // Some browsers do not let the page print the embedded PDF: the
+            // viewer's own print button (top bar of the preview) still works
+            setErrors((prev) => ({ ...prev, [preview.doc.id]: 'Usa el botón de imprimir del visor del documento.' }));
         }
     };
 
@@ -454,6 +466,32 @@ const LegalDocs = () => {
                     )}
                 </CCardBody>
             </CCard>
+
+            {/* ── Embedded preview: the PDF inside the page, with Descargar / Imprimir ── */}
+            <CModal visible={!!preview} onClose={closePreview} size="xl" alignment="center" scrollable={false}>
+                <CModalHeader>
+                    <CModalTitle>{preview?.doc.title}</CModalTitle>
+                </CModalHeader>
+                <CModalBody className="p-0" style={{ height: '78vh', background: '#525659' }}>
+                    {preview && (
+                        <iframe
+                            ref={previewFrameRef}
+                            src={preview.url}
+                            title={`Vista previa: ${preview.doc.title}`}
+                            style={{ width: '100%', height: '100%', border: 0, display: 'block' }}
+                        />
+                    )}
+                </CModalBody>
+                <CModalFooter>
+                    <CButton color="secondary" variant="outline" onClick={closePreview}>Cerrar</CButton>
+                    <CButton color="secondary" onClick={printPreview}>
+                        <CIcon icon={cilPrint} className="me-2" />Imprimir
+                    </CButton>
+                    <CButton color="primary" onClick={downloadPreview}>
+                        <CIcon icon={cilCloudDownload} className="me-2" />Descargar
+                    </CButton>
+                </CModalFooter>
+            </CModal>
         </CContainer>
     );
 };
