@@ -49,6 +49,13 @@ import FertihausLogo from '../../../assets/brand/fertihaus-logo.png';
  * 2 = Full access - can generate and download PDF
  */
 
+// Today's date in the user's time zone as "YYYY-MM-DD" (toISOString() is UTC:
+// after 6 pm in Mexico it already gives tomorrow)
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 const MedicalReport = () => {
   const navigate = useNavigate();
   const { reports } = usePermissions();
@@ -67,7 +74,7 @@ const MedicalReport = () => {
   // Form data
   const [formData, setFormData] = useState({
     // Datos generales
-    fecha: new Date().toISOString().split('T')[0],
+    fecha: localToday(),
     medicoTratante: '',
     nombrePaciente: '',
     edad: '',
@@ -164,7 +171,7 @@ const MedicalReport = () => {
 
   const handleClear = () => {
     setFormData({
-      fecha: new Date().toISOString().split('T')[0],
+      fecha: localToday(),
       medicoTratante: '',
       nombrePaciente: '',
       edad: '',
@@ -207,10 +214,15 @@ const MedicalReport = () => {
     });
   };
 
+  // "YYYY-MM-DD" from the date inputs → "DD/MM/YYYY", without going through
+  // new Date(): it reads that text as midnight UTC, which in Mexico (UTC-6)
+  // is the previous day, so the report showed one day before the one chosen.
   const formatDate = (dateString) => {
     if (!dateString) return '';
+    const m = String(dateString).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
     const date = new Date(dateString);
-    return date.toLocaleDateString('es-MX', {
+    return isNaN(date.getTime()) ? '' : date.toLocaleDateString('es-MX', {
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',

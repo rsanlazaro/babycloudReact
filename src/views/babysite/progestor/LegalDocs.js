@@ -274,6 +274,22 @@ const LegalDocs = () => {
         setLoading((prev) => ({ ...prev, [doc.id]: true }));
         setErrors((prev) => ({ ...prev, [doc.id]: null }));
 
+        // Open the preview tab RIGHT NOW, while the click still counts as the
+        // user's action. Large documents (e.g. Esquema 450k) take several seconds
+        // to stamp; opening the tab only after that made the browser block it as
+        // a popup, and the document was downloaded instead of previewed.
+        let tab = null;
+        try {
+            tab = window.open('', '_blank');
+            if (tab) {
+                tab.document.title = `Generando ${doc.title}…`;
+                tab.document.body.style.cssText = 'font-family: system-ui, sans-serif; padding: 32px; color: #444;';
+                tab.document.body.textContent = `Generando "${doc.title}"… espera unos segundos.`;
+            }
+        } catch {
+            tab = null;
+        }
+
         try {
             const blobUrl = await buildWatermarkedPdfUrl(doc.file);
 
@@ -284,14 +300,14 @@ const LegalDocs = () => {
                 metadata: { documentId: doc.id, documentTitle: doc.title },
             });
 
-            // Open in new tab — browser PDF viewer lets the user print or save
-            const tab = window.open(blobUrl, '_blank');
-
-            if (tab) {
-                // Free memory after 60 s (browser has had time to load the PDF)
-                setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+            // Show it in the tab opened on click — the browser PDF viewer lets the
+            // user preview, print or save it
+            if (tab && !tab.closed) {
+                tab.location.href = blobUrl;
+                // Free memory after 2 min (the viewer has loaded the PDF by then)
+                setTimeout(() => URL.revokeObjectURL(blobUrl), 120_000);
             } else {
-                // Popup blocked → trigger a direct download as fallback
+                // Popups blocked in this browser → direct download as fallback
                 const a = document.createElement('a');
                 a.href = blobUrl;
                 a.download = `${doc.id}-${getTodayFormatted().replace(/\//g, '-')}.pdf`;
@@ -301,6 +317,7 @@ const LegalDocs = () => {
                 setTimeout(() => URL.revokeObjectURL(blobUrl), 5_000);
             }
         } catch (err) {
+            if (tab && !tab.closed) tab.close();
             setErrors((prev) => ({
                 ...prev,
                 [doc.id]: err.message || 'Error desconocido al generar el documento.',
