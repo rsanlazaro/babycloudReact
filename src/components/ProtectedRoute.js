@@ -25,10 +25,11 @@ const ProtectedRoute = ({ redirectTo = '/login' }) => {
     return <Navigate to={redirectTo} state={{ from: location }} replace />;
   }
 
-  // Guests may only visit their allowed paths; anything else → their preview
+  // Guests only see their own Baby Cloud pages (e.g. a Recluta, its form):
+  // the admin dashboard or any other page sends them back to their home
   if (user.isGuest) {
-    const allowed = GUEST_ALLOWED_PATHS(user).includes(location.pathname.replace(/\/+$/, ''));
-    if (!allowed) {
+    const path = location.pathname.replace(/\/+$/, '') || '/';
+    if (!GUEST_ALLOWED_PATHS(user).includes(path)) {
       return <Navigate to={getGuestHomePath(user)} replace />;
     }
   }

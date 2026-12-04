@@ -11,16 +11,27 @@ const AuthContext = createContext(null);
  * 2 = Visible and editable (full access)
  */
 /**
- * Guests (rows from the `guests` table) only see Baby Cloud pages of their own:
- *  - IP profile    → home "Inicio" (Mis datos / Ver mi registro) + their preview
- *  - other profiles → their preview only (as before)
+ * Guests (rows from the `guests` table) only see Baby Cloud pages of their own
+ * (components/ProtectedRoute.js sends them back to their home from any other page):
+ *  - IP profile      → home "Inicio" (Mis datos / Ver mi registro) + their preview
+ *  - Recluta profile → their form (views/babycloud/ReclutaHome.js), nothing else
+ *  - other profiles  → their preview only (as before)
+ * Every guest can also open their account page (/profile).
  * Add more paths to GUEST_ALLOWED_PATHS later to open other sections.
  */
 export const GUEST_IP_HOME = '/babycloud/inicio';
+export const GUEST_RECLUTA_HOME = '/babycloud/recluta';
 export const getGuestPreviewPath = (user) => `/babycloud/cloud-ips/preview/${user?.id}`;
-export const getGuestHomePath = (user) => (user?.role === 'ip' ? GUEST_IP_HOME : getGuestPreviewPath(user));
-export const GUEST_ALLOWED_PATHS = (user) =>
-  (user?.role === 'ip' ? [GUEST_IP_HOME, getGuestPreviewPath(user)] : [getGuestPreviewPath(user)]);
+export const getGuestHomePath = (user) => {
+  if (user?.role === 'ip') return GUEST_IP_HOME;
+  if (user?.role === 'recluta') return GUEST_RECLUTA_HOME;
+  return getGuestPreviewPath(user);
+};
+export const GUEST_ALLOWED_PATHS = (user) => {
+  if (user?.role === 'ip') return [GUEST_IP_HOME, getGuestPreviewPath(user), '/profile'];
+  if (user?.role === 'recluta') return [GUEST_RECLUTA_HOME, '/profile'];
+  return [getGuestPreviewPath(user), '/profile'];
+};
 
 export const PERMISSION_LEVELS = {
   HIDDEN: 0,

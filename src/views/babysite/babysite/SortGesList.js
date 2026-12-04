@@ -846,7 +846,8 @@ const AdmisionesTable = ({
               {(() => {
                 const docsCount = countFilled(
                   c.certificado_nacimiento_url, c.curp_url,
-                  c.comprobante_domicilio_url, c.poliza_seguro_url
+                  c.comprobante_domicilio_url, c.poliza_seguro_url,
+                  c.ine_url, c.rfc_url
                 );
                 const consCount = countTrue(
                   c.consentimiento_informado, c.consentimiento_transferencia,
@@ -854,7 +855,7 @@ const AdmisionesTable = ({
                 );
                 return (
                   <>
-                    <CTableDataCell><CBadge color={countColor(docsCount, 4)}>{docsCount}/4</CBadge></CTableDataCell>
+                    <CTableDataCell><CBadge color={countColor(docsCount, 6)}>{docsCount}/6</CBadge></CTableDataCell>
                     <CTableDataCell><CBadge color={countColor(consCount, 4)}>{consCount}/4</CBadge></CTableDataCell>
                   </>
                 );

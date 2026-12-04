@@ -29,6 +29,7 @@ const LegalDocs = React.lazy(() => import('./views/babysite/progestor/LegalDocs'
 const CloudIPS_List     = React.lazy(() => import('./views/babysite/babycloud/CloudIPS_List'))
 const CloudIPS_Register = React.lazy(() => import('./views/babysite/babycloud/CloudIPS_Register'))
 const GuestHome = React.lazy(() => import('./views/babycloud/GuestHome'))
+const ReclutaHome = React.lazy(() => import('./views/babycloud/ReclutaHome'))
 const CloudIPS_RegisterView = React.lazy(() => import('./views/babycloud/CloudIPS_RegisterView'))
 
 // Babysite
@@ -81,6 +82,7 @@ const routes = [
   { path: '/babycloud/cloud-ips/register/view/:id', name: 'CloudIPS_RegisterView', element: CloudIPS_RegisterView },
   { path: '/babycloud/cloud-ips/preview/:id', name: 'CloudIPS_RegisterView', element: CloudIPS_RegisterView },
   { path: '/babycloud/inicio', name: 'Inicio', element: GuestHome },   // IP guests' home
+  { path: '/babycloud/recluta', name: 'Registro', element: ReclutaHome },   // Recluta guests' home (form)
   { path: '/progestor/notes', name: 'ListadoNotas', element: ListadoNotas },
 ]
 

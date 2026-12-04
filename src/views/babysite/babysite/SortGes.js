@@ -167,6 +167,8 @@ const checklistPayload = (documentos, consentimientos) => ({
   curp_url:                   documentos.curp?.name                   || null,
   comprobante_domicilio_url:  documentos.comprobante_domicilio?.name  || null,
   poliza_seguro_url:          documentos.poliza_seguro?.name          || null,
+  ine_url:                    documentos.ine?.name                    || null,
+  rfc_url:                    documentos.rfc?.name                    || null,
   cita_entrega:               documentos.cita_entrega                 || null,
   cita_firma:                 consentimientos.cita_firma              || null,
   consentimiento_informado:     !!consentimientos.consentimiento_informado,
@@ -348,7 +350,7 @@ const SortGes = () => {
   // ─────────────────────────────────────────────────────────────
   const [documentos, setDocumentos] = useState({
     certificado_nacimiento: null, curp: null,
-    comprobante_domicilio: null, poliza_seguro: null, cita_entrega: '',
+    comprobante_domicilio: null, poliza_seguro: null, ine: null, rfc: null, cita_entrega: '',
   });
 
   const [consentimientos, setConsentimientos] = useState({
@@ -796,7 +798,7 @@ const SortGes = () => {
       setDocumentos(prev => ({ ...prev, cita_entrega: today }));
       saveChecklistField('cita_entrega', today);
     }
-  }, [documentos.certificado_nacimiento, documentos.curp, documentos.comprobante_domicilio, documentos.poliza_seguro]);
+  }, [documentos.certificado_nacimiento, documentos.curp, documentos.comprobante_domicilio, documentos.poliza_seguro, documentos.ine, documentos.rfc]);
 
   useEffect(() => {
     if (getConsentimientosStatus().label === 'Completado' && !consentimientos.cita_firma) {
@@ -912,6 +914,8 @@ const SortGes = () => {
         curp:                   cl.curp_url                   ? { name: cl.curp_url }                   : null,
         comprobante_domicilio:  cl.comprobante_domicilio_url  ? { name: cl.comprobante_domicilio_url }  : null,
         poliza_seguro:          cl.poliza_seguro_url          ? { name: cl.poliza_seguro_url }          : null,
+        ine:                    cl.ine_url                    ? { name: cl.ine_url }                    : null,
+        rfc:                    cl.rfc_url                    ? { name: cl.rfc_url }                    : null,
         cita_entrega:           cl.cita_entrega               || '',
       };
       setDocumentos(docLoaded);
@@ -2875,10 +2879,10 @@ const SortGes = () => {
   };
 
   const getDocumentosStatus = () => {
-    const docs = [documentos.certificado_nacimiento, documentos.curp, documentos.comprobante_domicilio, documentos.poliza_seguro];
+    const docs = [documentos.certificado_nacimiento, documentos.curp, documentos.comprobante_domicilio, documentos.poliza_seguro, documentos.ine, documentos.rfc];
     const n = docs.filter(Boolean).length;
     if (n === 0) return { label: 'Sin dts', color: 'secondary' };
-    if (n === 4) return { label: 'Completado', color: 'success' };
+    if (n === docs.length) return { label: 'Completado', color: 'success' };
     return { label: 'Incompleto', color: 'warning' };
   };
 
@@ -2974,6 +2978,8 @@ const SortGes = () => {
             curp:                   'curp_url',
             comprobante_domicilio:  'comprobante_domicilio_url',
             poliza_seguro:          'poliza_seguro_url',
+            ine:                    'ine_url',
+            rfc:                    'rfc_url',
           };
           const dbColumn = DB_COLUMN_MAP[fieldName] || `${fieldName}_url`;
           await api.put(`/api/sort-ges/${id}/checklist`, {
@@ -3693,6 +3699,8 @@ const SortGes = () => {
                           { key: 'curp',                   label: 'CURP:',                      inputId: 'doc_curp'                   },
                           { key: 'comprobante_domicilio',  label: 'Comprobante de domicilio:',   inputId: 'doc_comprobante_domicilio'  },
                           { key: 'poliza_seguro',          label: 'Póliza de seguro:',           inputId: 'doc_poliza_seguro'          },
+                          { key: 'ine',                    label: 'INE:',                        inputId: 'doc_ine'                    },
+                          { key: 'rfc',                    label: 'RFC:',                        inputId: 'doc_rfc'                    },
                         ].map(({ key, label, inputId }) => {
                           const isUploading = docUploading[key];
                           const progress    = docProgress[key] || 0;

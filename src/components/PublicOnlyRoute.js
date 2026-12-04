@@ -16,6 +16,7 @@ const PublicOnlyRoute = ({ children, redirectTo = '/dashboard' }) => {
   }
 
   if (user) {
+    // Guests go to their own home (a Recluta: its form), never to the dashboard
     return <Navigate to={user.isGuest ? getGuestHomePath(user) : redirectTo} replace />;
   }
 
