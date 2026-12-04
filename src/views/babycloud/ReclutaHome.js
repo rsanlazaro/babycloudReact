@@ -1,16 +1,20 @@
 // frontend/src/views/babycloud/ReclutaHome.js
 // Baby Cloud → "Inicio" of guests with the Recluta profile (/babycloud/recluta).
-// Instead of the admin dashboard, a Recluta sees only this form.
-// Saved with GET / PUT /api/guest-portal/recluta (backend/controllers/reclutaPortal.controller.js).
+// Like the IP home, two options:
+//   1. Nuevo registro → the form, to register a new candidate
+//   2. Mis registros  → table of the candidates this Recluta registered (search, edit)
+// API: /api/guest-portal/recluta/registros (backend/controllers/reclutaPortal.controller.js).
 // Options and checks: config/reclutaForm.js.
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CContainer, CCard, CCardBody, CRow, CCol, CForm, CFormLabel, CFormInput, CFormSelect,
-  CFormTextarea, CButton, CAlert, CSpinner,
+  CContainer, CCard, CCardBody, CCardHeader, CRow, CCol, CForm, CFormLabel, CFormInput, CFormSelect,
+  CFormTextarea, CButton, CAlert, CSpinner, CBadge, CTable, CTableHead, CTableBody, CTableRow,
+  CTableHeaderCell, CTableDataCell, CInputGroup, CInputGroupText,
 } from '@coreui/react';
 import CIcon from '@coreui/icons-react';
-import { cilSave } from '@coreui/icons';
+import { cilSave, cilUserPlus, cilList, cilArrowRight, cilArrowLeft, cilPencil, cilSearch, cilUser } from '@coreui/icons';
+import { useUser } from '../../context/AuthContext';
 import api from '../../services/api';
 import { RECLUTA_OPTIONS, EMPTY_RECLUTA, edadDesde, reclutaErrors } from '../../config/reclutaForm';
 
@@ -28,24 +32,22 @@ const Choice = ({ name, value, options, onChange, invalid }) => (
   </div>
 );
 
-const ReclutaHome = () => {
+// ── Form of one register (new, or editing one of the Recluta's registers) ──
+const RegistroForm = ({ registroId, onSaved, onCancel }) => {
   const [form, setForm] = useState(EMPTY_RECLUTA);
   const [errors, setErrors] = useState({});
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!!registroId);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState(null);   // { type, message }
-  const [codigo, setCodigo] = useState('');
   const noticeRef = useRef(null);
 
   useEffect(() => {
-    api.get('/api/guest-portal/recluta', { withCredentials: true })
-      .then(res => {
-        setForm({ ...EMPTY_RECLUTA, ...(res.data?.data || {}) });
-        setCodigo(res.data?.cuenta?.codigo || '');
-      })
-      .catch(err => setNotice({ type: 'danger', message: err.response?.data?.message || 'No se pudo cargar el formulario' }))
+    if (!registroId) return;
+    api.get(`/api/guest-portal/recluta/registros/${registroId}`, { withCredentials: true })
+      .then(res => setForm({ ...EMPTY_RECLUTA, ...(res.data?.data || {}) }))
+      .catch(err => setNotice({ type: 'danger', message: err.response?.data?.message || 'No se pudo cargar el registro' }))
       .finally(() => setLoading(false));
-  }, []);
+  }, [registroId]);
 
   // Any message → the page goes to it
   useEffect(() => {
@@ -79,20 +81,19 @@ const ReclutaHome = () => {
     }
     try {
       setSaving(true);
-      const res = await api.put('/api/guest-portal/recluta', form, { withCredentials: true });
-      setForm({ ...EMPTY_RECLUTA, ...(res.data?.data || form) });
-      setNotice({ type: 'success', message: '¡Gracias! Tus datos se guardaron correctamente.' });
+      const res = registroId
+        ? await api.put(`/api/guest-portal/recluta/registros/${registroId}`, form, { withCredentials: true })
+        : await api.post('/api/guest-portal/recluta/registros', form, { withCredentials: true });
+      onSaved(res.data, !registroId);
     } catch (err) {
       if (err.response?.data?.errors) setErrors(err.response.data.errors);
-      setNotice({ type: 'danger', message: err.response?.data?.message || 'No se pudieron guardar tus datos' });
+      setNotice({ type: 'danger', message: err.response?.data?.message || 'No se pudo guardar el registro' });
     } finally {
       setSaving(false);
     }
   };
 
-  if (loading) {
-    return <div className="text-center py-5"><CSpinner color="primary" /></div>;
-  }
+  if (loading) return <div className="text-center py-5"><CSpinner color="primary" /></div>;
 
   const lbl = (id, text, required = true) => (
     <CFormLabel htmlFor={id} id={`${id}-label`} className="fw-semibold">
@@ -108,21 +109,12 @@ const ReclutaHome = () => {
   );
 
   return (
-    <CContainer style={{ maxWidth: 900 }}>
-      <CCard className="mb-4">
-        <CCardBody className="p-4">
-          <h4 className="mb-1" style={{ color: PINK, fontWeight: 800 }}>Formulario de registro</h4>
-          <p className="text-muted mb-3">
-            Llena tus datos para agendar tu cita en oficina. Los campos con <span className="text-danger">*</span> son obligatorios.
-            {codigo && <> Tu código: <strong>{codigo}</strong></>}
-          </p>
-
-          {notice && (
-            <div ref={noticeRef} tabIndex={-1} style={{ outline: 'none' }}>
-              <CAlert color={notice.type} dismissible onClose={() => setNotice(null)}>{notice.message}</CAlert>
-            </div>
-          )}
-
+    <>
+      {notice && (
+        <div ref={noticeRef} tabIndex={-1} style={{ outline: 'none' }}>
+          <CAlert color={notice.type} dismissible onClose={() => setNotice(null)}>{notice.message}</CAlert>
+        </div>
+      )}
           <CForm onSubmit={handleSubmit} noValidate>
             <h6 className="rh-section">Datos personales</h6>
             <CRow className="g-3 mb-4">
@@ -248,14 +240,235 @@ const ReclutaHome = () => {
               )}
             </CRow>
 
-            <div className="d-flex justify-content-end">
+            <div className="d-flex justify-content-end gap-2">
+              <CButton color="secondary" variant="outline" onClick={onCancel} disabled={saving}>Cancelar</CButton>
               <CButton type="submit" disabled={saving} style={{ backgroundColor: PINK, borderColor: PINK, color: '#fff' }}>
-                {saving ? <><CSpinner size="sm" className="me-2" />Guardando...</> : <><CIcon icon={cilSave} className="me-2" />Guardar</>}
+                {saving ? <><CSpinner size="sm" className="me-2" />Guardando...</>
+                  : <><CIcon icon={cilSave} className="me-2" />{registroId ? 'Guardar cambios' : 'Guardar registro'}</>}
               </CButton>
             </div>
           </CForm>
+    </>
+  );
+};
+
+// "R5 · Reclutadora", "Recomendación: Ana", "Redes sociales"
+const contactoText = (d) => {
+  if (d.contacto === 'Reclutadora') return d.reclutador ? `Reclutadora · ${d.reclutador}` : 'Reclutadora';
+  if (d.contacto === 'Recomendación') return d.recomendado_por ? `Recomendación · ${d.recomendado_por}` : 'Recomendación';
+  return d.contacto || '—';
+};
+const fechaRegistro = (v) => {
+  if (!v) return '—';
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return '—';
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+};
+
+const ReclutaHome = () => {
+  const { user } = useUser();
+  const [view, setView] = useState('menu');        // 'menu' | 'form' | 'lista'
+  const [editingId, setEditingId] = useState(null);
+  const [registros, setRegistros] = useState([]);
+  const [cuenta, setCuenta] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState(null);
+  const [search, setSearch] = useState('');
+
+  const load = () => api.get('/api/guest-portal/recluta/registros', { withCredentials: true })
+    .then(res => { setRegistros(res.data?.registros || []); setCuenta(res.data?.cuenta || null); })
+    .catch(err => setNotice({ type: 'danger', message: err.response?.data?.message || 'No se pudieron cargar tus registros' }))
+    .finally(() => setLoading(false));
+
+  useEffect(() => { load(); }, []);
+
+  const openNew = () => { setNotice(null); setEditingId(null); setView('form'); };
+  const openEdit = (id) => { setNotice(null); setEditingId(id); setView('form'); };
+  const openList = () => { setNotice(null); setView('lista'); };
+
+  const onSaved = (registro, isNew) => {
+    setRegistros(prev => (isNew ? [registro, ...prev] : prev.map(r => (r.id === registro.id ? registro : r))));
+    setNotice({
+      type: 'success',
+      message: isNew ? `Registro de ${registro.data?.nombre_completo} guardado.` : `Cambios de ${registro.data?.nombre_completo} guardados.`,
+    });
+    setView('lista');
+  };
+
+  const filtrados = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return registros;
+    return registros.filter(r => {
+      const d = r.data || {};
+      return [d.nombre_completo, d.celular, d.edad, d.disponibilidad_dia, d.disponibilidad_horario, contactoText(d), fechaRegistro(r.created_at)]
+        .filter(Boolean).join(' ').toLowerCase().includes(q);
+    });
+  }, [registros, search]);
+
+  const backButton = (
+    <CButton color="secondary" variant="outline" size="sm" onClick={() => { setNotice(null); setView('menu'); }}>
+      <CIcon icon={cilArrowLeft} className="me-1" />Inicio
+    </CButton>
+  );
+
+  return (
+    <CContainer style={{ maxWidth: 1100 }}>
+      {/* Greeting */}
+      <CCard className="mb-4">
+        <CCardBody className="d-flex align-items-center gap-3">
+          <div className="rounded-circle d-flex align-items-center justify-content-center"
+            style={{ width: 48, height: 48, backgroundColor: `${PINK}1f` }}>
+            <CIcon icon={cilUser} size="lg" style={{ color: PINK }} />
+          </div>
+          <div>
+            <div className="fs-5 fw-bold">Hola, {cuenta?.username || user?.username}</div>
+            <div className="text-muted small">
+              {cuenta?.mail} <CBadge style={{ backgroundColor: PINK }} className="ms-1">Recluta</CBadge>
+              {cuenta?.codigo && <span className="ms-2">Código: <strong>{cuenta.codigo}</strong></span>}
+            </div>
+          </div>
         </CCardBody>
       </CCard>
+
+      {view === 'menu' && notice && (
+        <CAlert color={notice.type} dismissible onClose={() => setNotice(null)}>{notice.message}</CAlert>
+      )}
+
+      {/* ── 1 · Two options ── */}
+      {view === 'menu' && (
+        <CRow className="g-4">
+          {[
+            {
+              key: 'nuevo', icon: cilUserPlus, title: 'Nuevo registro',
+              text: 'Registra a una nueva candidata con sus datos, su historial y su disponibilidad para la cita en oficina.',
+              action: openNew, cta: 'Hacer un registro',
+            },
+            {
+              key: 'lista', icon: cilList, title: 'Mis registros',
+              text: loading ? 'Cargando…' : `Consulta y actualiza las candidatas que has registrado (${registros.length}).`,
+              action: openList, cta: 'Ver mis registros',
+            },
+          ].map(opt => (
+            <CCol md={6} key={opt.key}>
+              <CCard
+                className="h-100 rh-option" role="button" tabIndex={0}
+                onClick={opt.action}
+                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); opt.action(); } }}
+                style={{ cursor: 'pointer', borderTop: `4px solid ${PINK}` }}
+              >
+                <CCardBody className="d-flex flex-column align-items-center text-center py-5">
+                  <div className="rounded-circle d-flex align-items-center justify-content-center mb-3"
+                    style={{ width: 72, height: 72, backgroundColor: `${PINK}1f`, color: PINK }}>
+                    <CIcon icon={opt.icon} size="xl" />
+                  </div>
+                  <h5 className="mb-2">{opt.title}</h5>
+                  <p className="text-muted mb-4" style={{ maxWidth: 320 }}>{opt.text}</p>
+                  <span className="btn btn-sm text-white mt-auto" style={{ backgroundColor: PINK, borderColor: PINK }}>
+                    {opt.cta} <CIcon icon={cilArrowRight} className="ms-1" />
+                  </span>
+                </CCardBody>
+              </CCard>
+            </CCol>
+          ))}
+        </CRow>
+      )}
+
+      {/* ── 2 · New register / edit one ── */}
+      {view === 'form' && (
+        <CCard className="mb-4">
+          <CCardHeader className="d-flex align-items-center gap-2 flex-wrap">
+            {backButton}
+            <strong>{editingId ? 'Editar registro' : 'Nuevo registro'}</strong>
+            <span className="text-muted small ms-auto">Los campos con <span className="text-danger">*</span> son obligatorios</span>
+          </CCardHeader>
+          <CCardBody className="p-4">
+            <RegistroForm
+              key={editingId || 'nuevo'}
+              registroId={editingId}
+              onSaved={onSaved}
+              onCancel={() => setView(editingId ? 'lista' : 'menu')}
+            />
+          </CCardBody>
+        </CCard>
+      )}
+
+      {/* ── 3 · Table of their registers ── */}
+      {view === 'lista' && (
+        <CCard className="mb-4">
+          <CCardHeader className="d-flex align-items-center justify-content-between flex-wrap gap-2">
+            <div className="d-flex align-items-center gap-2">
+              {backButton}
+              <strong>Mis registros</strong>
+              <span className="text-muted small">{filtrados.length} de {registros.length}</span>
+            </div>
+            <div className="d-flex align-items-center gap-2">
+              <CInputGroup size="sm" style={{ width: 220 }}>
+                <CInputGroupText style={{ backgroundColor: '#fff', borderRight: 'none' }}>
+                  <CIcon icon={cilSearch} style={{ color: PINK }} />
+                </CInputGroupText>
+                <CFormInput placeholder="Buscar..." value={search} onChange={e => setSearch(e.target.value)}
+                  style={{ borderLeft: 'none' }} aria-label="Buscar en mis registros" />
+              </CInputGroup>
+              <CButton size="sm" onClick={openNew} style={{ backgroundColor: PINK, borderColor: PINK, color: '#fff' }}>
+                <CIcon icon={cilUserPlus} className="me-1" />Nuevo registro
+              </CButton>
+            </div>
+          </CCardHeader>
+          <CCardBody className="p-0">
+            {notice && (
+              <div className="p-3 pb-0">
+                <CAlert color={notice.type} dismissible onClose={() => setNotice(null)} className="mb-0">{notice.message}</CAlert>
+              </div>
+            )}
+            <div className="rh-table-wrap">
+              <CTable hover striped align="middle" className="mb-0 rh-table">
+                <CTableHead color="light">
+                  <CTableRow>
+                    <CTableHeaderCell>Nombre completo</CTableHeaderCell>
+                    <CTableHeaderCell>Celular</CTableHeaderCell>
+                    <CTableHeaderCell className="text-center">Edad</CTableHeaderCell>
+                    <CTableHeaderCell title="Hijos · Partos · Cesáreas">H · P · C</CTableHeaderCell>
+                    <CTableHeaderCell>Cita en oficina</CTableHeaderCell>
+                    <CTableHeaderCell>Contacto</CTableHeaderCell>
+                    <CTableHeaderCell>Registrado</CTableHeaderCell>
+                    <CTableHeaderCell className="text-center">Acciones</CTableHeaderCell>
+                  </CTableRow>
+                </CTableHead>
+                <CTableBody>
+                  {loading ? (
+                    <CTableRow><CTableDataCell colSpan={8} className="text-center py-4"><CSpinner size="sm" color="primary" /></CTableDataCell></CTableRow>
+                  ) : filtrados.length === 0 ? (
+                    <CTableRow>
+                      <CTableDataCell colSpan={8} className="text-center text-muted py-5">
+                        {registros.length ? 'Sin resultados para la búsqueda' : 'Aún no has hecho ningún registro.'}
+                      </CTableDataCell>
+                    </CTableRow>
+                  ) : filtrados.map(r => {
+                    const d = r.data || {};
+                    return (
+                      <CTableRow key={r.id}>
+                        <CTableDataCell className="fw-semibold">{d.nombre_completo || '—'}</CTableDataCell>
+                        <CTableDataCell>{d.celular || '—'}</CTableDataCell>
+                        <CTableDataCell className="text-center">{d.edad || '—'}</CTableDataCell>
+                        <CTableDataCell>{[d.hijos, d.partos, d.cesareas].map(x => x || '—').join(' · ')}</CTableDataCell>
+                        <CTableDataCell>{[d.disponibilidad_dia, d.disponibilidad_horario].filter(Boolean).join(' · ') || '—'}</CTableDataCell>
+                        <CTableDataCell>{contactoText(d)}</CTableDataCell>
+                        <CTableDataCell>{fechaRegistro(r.created_at)}</CTableDataCell>
+                        <CTableDataCell className="text-center">
+                          <CButton size="sm" color="secondary" variant="ghost" onClick={() => openEdit(r.id)}
+                            title="Ver / editar" aria-label={`Ver o editar el registro de ${d.nombre_completo || ''}`}>
+                            <CIcon icon={cilPencil} />
+                          </CButton>
+                        </CTableDataCell>
+                      </CTableRow>
+                    );
+                  })}
+                </CTableBody>
+              </CTable>
+            </div>
+          </CCardBody>
+        </CCard>
+      )}
 
       <style>{`
         .rh-section {
@@ -272,6 +485,11 @@ const ReclutaHome = () => {
         .rh-chip:hover { border-color: ${PINK}; }
         .rh-chip.is-on { background: ${PINK}; border-color: ${PINK}; color: #fff; font-weight: 600; }
         .rh-chip:has(input:focus-visible) { outline: 2px solid ${PINK}; outline-offset: 2px; }
+        .rh-option { transition: transform .15s ease, box-shadow .15s ease; }
+        .rh-option:hover, .rh-option:focus-visible { transform: translateY(-3px); box-shadow: 0 6px 18px rgba(0,0,0,.08); outline: none; }
+        .rh-table-wrap { overflow: auto; max-height: 640px; }
+        .rh-table th, .rh-table td { white-space: nowrap; }
+        .rh-table thead { position: sticky; top: 0; z-index: 1; }
       `}</style>
     </CContainer>
   );
