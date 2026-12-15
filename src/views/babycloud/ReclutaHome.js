@@ -2,7 +2,10 @@
 // Baby Cloud → "Inicio" of guests with the Recluta profile (/babycloud/recluta).
 // Like the IP home, two options:
 //   1. Nuevo registro → the form, to register a new candidate
-//   2. Mis registros  → table of the candidates this Recluta registered (search, edit)
+//   2. Mis registros  → table of the candidates this Recluta registered (search only)
+// A Recluta cannot change or delete a register (only an administrator, in
+// Sort_GESCA): before saving, a confirmation says so. Each new register also
+// creates the GESCA's profile in Sort_GESCA, marked "Formulario GESCA".
 // API: /api/guest-portal/recluta/registros (backend/controllers/reclutaPortal.controller.js).
 // Options and checks: config/reclutaForm.js.
 
@@ -11,9 +14,10 @@ import {
   CContainer, CCard, CCardBody, CCardHeader, CRow, CCol, CForm, CFormLabel, CFormInput, CFormSelect,
   CFormTextarea, CButton, CAlert, CSpinner, CBadge, CTable, CTableHead, CTableBody, CTableRow,
   CTableHeaderCell, CTableDataCell, CInputGroup, CInputGroupText,
+  CModal, CModalHeader, CModalTitle, CModalBody, CModalFooter,
 } from '@coreui/react';
 import CIcon from '@coreui/icons-react';
-import { cilSave, cilUserPlus, cilList, cilArrowRight, cilArrowLeft, cilPencil, cilSearch, cilUser } from '@coreui/icons';
+import { cilSave, cilUserPlus, cilList, cilArrowRight, cilArrowLeft, cilSearch, cilUser, cilLockLocked } from '@coreui/icons';
 import { useUser } from '../../context/AuthContext';
 import api from '../../services/api';
 import { RECLUTA_OPTIONS, EMPTY_RECLUTA, edadDesde, reclutaErrors } from '../../config/reclutaForm';
@@ -33,22 +37,13 @@ const Choice = ({ name, value, options, onChange, invalid }) => (
 );
 
 // ── Form of one register (new, or editing one of the Recluta's registers) ──
-const RegistroForm = ({ registroId, onSaved, onCancel }) => {
+const RegistroForm = ({ onSaved, onCancel }) => {
   const [form, setForm] = useState(EMPTY_RECLUTA);
   const [errors, setErrors] = useState({});
-  const [loading, setLoading] = useState(!!registroId);
   const [saving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);   // "no se podrá modificar" before saving
   const [notice, setNotice] = useState(null);   // { type, message }
   const noticeRef = useRef(null);
-
-  useEffect(() => {
-    if (!registroId) return;
-    api.get(`/api/guest-portal/recluta/registros/${registroId}`, { withCredentials: true })
-      .then(res => setForm({ ...EMPTY_RECLUTA, ...(res.data?.data || {}) }))
-      .catch(err => setNotice({ type: 'danger', message: err.response?.data?.message || 'No se pudo cargar el registro' }))
-      .finally(() => setLoading(false));
-  }, [registroId]);
-
   // Any message → the page goes to it
   useEffect(() => {
     if (notice && noticeRef.current) noticeRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -71,7 +66,8 @@ const RegistroForm = ({ registroId, onSaved, onCancel }) => {
     ...(v !== 'Recomendación' ? { recomendado_por: '' } : {}),
   });
 
-  const handleSubmit = async (e) => {
+  // 1st step: check the fields, then ask for confirmation (the register cannot be changed later)
+  const handleSubmit = (e) => {
     e.preventDefault();
     const errs = reclutaErrors(form);
     setErrors(errs);
@@ -79,22 +75,24 @@ const RegistroForm = ({ registroId, onSaved, onCancel }) => {
       setNotice({ type: 'danger', message: `Revisa los campos marcados en rojo (${Object.keys(errs).length}).` });
       return;
     }
+    setConfirming(true);
+  };
+
+  // 2nd step: confirmed → save
+  const save = async () => {
     try {
       setSaving(true);
-      const res = registroId
-        ? await api.put(`/api/guest-portal/recluta/registros/${registroId}`, form, { withCredentials: true })
-        : await api.post('/api/guest-portal/recluta/registros', form, { withCredentials: true });
-      onSaved(res.data, !registroId);
+      const res = await api.post('/api/guest-portal/recluta/registros', form, { withCredentials: true });
+      setConfirming(false);
+      onSaved(res.data);
     } catch (err) {
+      setConfirming(false);
       if (err.response?.data?.errors) setErrors(err.response.data.errors);
       setNotice({ type: 'danger', message: err.response?.data?.message || 'No se pudo guardar el registro' });
     } finally {
       setSaving(false);
     }
   };
-
-  if (loading) return <div className="text-center py-5"><CSpinner color="primary" /></div>;
-
   const lbl = (id, text, required = true) => (
     <CFormLabel htmlFor={id} id={`${id}-label`} className="fw-semibold">
       {text}{required && <span className="text-danger"> *</span>}
@@ -243,12 +241,80 @@ const RegistroForm = ({ registroId, onSaved, onCancel }) => {
             <div className="d-flex justify-content-end gap-2">
               <CButton color="secondary" variant="outline" onClick={onCancel} disabled={saving}>Cancelar</CButton>
               <CButton type="submit" disabled={saving} style={{ backgroundColor: PINK, borderColor: PINK, color: '#fff' }}>
-                {saving ? <><CSpinner size="sm" className="me-2" />Guardando...</>
-                  : <><CIcon icon={cilSave} className="me-2" />{registroId ? 'Guardar cambios' : 'Guardar registro'}</>}
+                <CIcon icon={cilSave} className="me-2" />Guardar registro
               </CButton>
             </div>
           </CForm>
+
+      {/* Before saving: the register cannot be changed or deleted afterwards */}
+      <CModal visible={confirming} onClose={() => !saving && setConfirming(false)} alignment="center" backdrop="static">
+        <CModalHeader closeButton={!saving}>
+          <CModalTitle className="d-flex align-items-center gap-2">
+            <CIcon icon={cilLockLocked} style={{ color: PINK }} />Antes de guardar
+          </CModalTitle>
+        </CModalHeader>
+        <CModalBody>
+          <p className="mb-2">
+            Revisa que la información de <strong>{form.nombre_completo}</strong> sea correcta.
+          </p>
+          <p className="mb-0">
+            Una vez guardado, <strong>este registro no se podrá modificar ni eliminar</strong> desde tu cuenta.
+            Solo un administrador puede modificar la información.
+          </p>
+        </CModalBody>
+        <CModalFooter>
+          <CButton color="secondary" variant="outline" disabled={saving} onClick={() => setConfirming(false)}>
+            Revisar datos
+          </CButton>
+          <CButton disabled={saving} onClick={save} style={{ backgroundColor: PINK, borderColor: PINK, color: '#fff' }}>
+            {saving ? <><CSpinner size="sm" className="me-2" />Guardando...</> : 'Confirmar y guardar'}
+          </CButton>
+        </CModalFooter>
+      </CModal>
     </>
+  );
+};
+
+// Sort_GESCA → Status General / Contra Status (same labels and colors as the Sort_GESCA list):
+// Admisión → Atn Previa → Seguros → Liberada; Contra: the second stage, or Incompleto / Completo / Posible descarte
+const GESCA_STATUS = {
+  admision:         { label: 'Admisión',         bg: '#7b6fb8' },
+  incompleto:       { label: 'Incompleto',       bg: '#fd7e14' },
+  completo:         { label: 'Completo',         bg: '#2e7d32' },
+  atn_previa:       { label: 'Atn Previa',       bg: '#a14567' },
+  seguros:          { label: 'Seguros',          bg: '#0d6efd' },
+  liberada:         { label: 'Liberada',         bg: '#198754' },
+  posible_descarte: { label: 'Posible descarte', bg: '#dc3545' },
+};
+// Same badge as the Sort_GESCA list
+const GescaBadge = ({ k }) => {
+  const info = GESCA_STATUS[k];
+  return info
+    ? <CBadge style={{ fontSize: '0.75rem', backgroundColor: info.bg, color: '#fff' }}>{info.label}</CBadge>
+    : <span className="text-muted">—</span>;
+};
+
+// Pago beta / Pago latido (states calculated by the backend from the Esquema de pagos)
+const PAGO_ESTADOS = {
+  no_asignado: { label: 'No asignado', bg: '#8a93a2', title: 'Aún no tiene esquema de pagos' },
+  esperando:   { label: 'Esperando',   bg: '#0dcaf0', title: 'Todavía no corresponde el pago' },
+  solicitado:  { label: 'Solicitado',  bg: '#fd7e14', title: 'El pago corresponde y está por realizarse' },
+  realizado:   { label: 'Realizado',   bg: '#198754', title: 'Pago realizado' },
+};
+// "2026-12-09" → "09/12/2026" (read as text: no time-zone shift)
+const fechaPago = (v) => {
+  const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
+};
+const Pago = ({ pago }) => {
+  const info = PAGO_ESTADOS[pago?.estado];
+  if (!info) return <span className="text-muted">—</span>;
+  const fecha = pago.estado === 'realizado' ? fechaPago(pago.fecha) : '';
+  return (
+    <span className="d-inline-flex align-items-center gap-1">
+      <CBadge style={{ fontSize: '0.75rem', backgroundColor: info.bg, color: '#fff' }} title={info.title}>{info.label}</CBadge>
+      {fecha && <span className="small text-muted">{fecha}</span>}
+    </span>
   );
 };
 
@@ -268,7 +334,6 @@ const fechaRegistro = (v) => {
 const ReclutaHome = () => {
   const { user } = useUser();
   const [view, setView] = useState('menu');        // 'menu' | 'form' | 'lista'
-  const [editingId, setEditingId] = useState(null);
   const [registros, setRegistros] = useState([]);
   const [cuenta, setCuenta] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -282,16 +347,12 @@ const ReclutaHome = () => {
 
   useEffect(() => { load(); }, []);
 
-  const openNew = () => { setNotice(null); setEditingId(null); setView('form'); };
-  const openEdit = (id) => { setNotice(null); setEditingId(id); setView('form'); };
+  const openNew = () => { setNotice(null); setView('form'); };
   const openList = () => { setNotice(null); setView('lista'); };
 
-  const onSaved = (registro, isNew) => {
-    setRegistros(prev => (isNew ? [registro, ...prev] : prev.map(r => (r.id === registro.id ? registro : r))));
-    setNotice({
-      type: 'success',
-      message: isNew ? `Registro de ${registro.data?.nombre_completo} guardado.` : `Cambios de ${registro.data?.nombre_completo} guardados.`,
-    });
+  const onSaved = (registro) => {
+    setRegistros(prev => [registro, ...prev]);
+    setNotice({ type: 'success', message: `Registro de ${registro.data?.nombre_completo} guardado.` });
     setView('lista');
   };
 
@@ -345,7 +406,7 @@ const ReclutaHome = () => {
             },
             {
               key: 'lista', icon: cilList, title: 'Mis registros',
-              text: loading ? 'Cargando…' : `Consulta y actualiza las candidatas que has registrado (${registros.length}).`,
+              text: loading ? 'Cargando…' : `Consulta las candidatas que has registrado (${registros.length}).`,
               action: openList, cta: 'Ver mis registros',
             },
           ].map(opt => (
@@ -373,21 +434,16 @@ const ReclutaHome = () => {
         </CRow>
       )}
 
-      {/* ── 2 · New register / edit one ── */}
+      {/* ── 2 · New register ── */}
       {view === 'form' && (
         <CCard className="mb-4">
           <CCardHeader className="d-flex align-items-center gap-2 flex-wrap">
             {backButton}
-            <strong>{editingId ? 'Editar registro' : 'Nuevo registro'}</strong>
+            <strong>Nuevo registro</strong>
             <span className="text-muted small ms-auto">Los campos con <span className="text-danger">*</span> son obligatorios</span>
           </CCardHeader>
           <CCardBody className="p-4">
-            <RegistroForm
-              key={editingId || 'nuevo'}
-              registroId={editingId}
-              onSaved={onSaved}
-              onCancel={() => setView(editingId ? 'lista' : 'menu')}
-            />
+            <RegistroForm onSaved={onSaved} onCancel={() => setView('menu')} />
           </CCardBody>
         </CCard>
       )}
@@ -400,6 +456,9 @@ const ReclutaHome = () => {
               {backButton}
               <strong>Mis registros</strong>
               <span className="text-muted small">{filtrados.length} de {registros.length}</span>
+              <span className="text-muted small d-inline-flex align-items-center gap-1" title="Solo un administrador puede modificar la información">
+                <CIcon icon={cilLockLocked} size="sm" />Solo lectura
+              </span>
             </div>
             <div className="d-flex align-items-center gap-2">
               <CInputGroup size="sm" style={{ width: 220 }}>
@@ -431,20 +490,24 @@ const ReclutaHome = () => {
                     <CTableHeaderCell>Cita en oficina</CTableHeaderCell>
                     <CTableHeaderCell>Contacto</CTableHeaderCell>
                     <CTableHeaderCell>Registrado</CTableHeaderCell>
-                    <CTableHeaderCell className="text-center">Acciones</CTableHeaderCell>
+                    <CTableHeaderCell title="Etapa más avanzada en la que está la gestante (Sort_GESCA)">Status General</CTableHeaderCell>
+                    <CTableHeaderCell title="Segunda etapa; si no hay, si la admisión está Incompleta o Completa; o Posible descarte">Contra Status</CTableHeaderCell>
+                    <CTableHeaderCell>Pago beta</CTableHeaderCell>
+                    <CTableHeaderCell>Pago latido</CTableHeaderCell>
                   </CTableRow>
                 </CTableHead>
                 <CTableBody>
                   {loading ? (
-                    <CTableRow><CTableDataCell colSpan={8} className="text-center py-4"><CSpinner size="sm" color="primary" /></CTableDataCell></CTableRow>
+                    <CTableRow><CTableDataCell colSpan={11} className="text-center py-4"><CSpinner size="sm" color="primary" /></CTableDataCell></CTableRow>
                   ) : filtrados.length === 0 ? (
                     <CTableRow>
-                      <CTableDataCell colSpan={8} className="text-center text-muted py-5">
+                      <CTableDataCell colSpan={11} className="text-center text-muted py-5">
                         {registros.length ? 'Sin resultados para la búsqueda' : 'Aún no has hecho ningún registro.'}
                       </CTableDataCell>
                     </CTableRow>
                   ) : filtrados.map(r => {
                     const d = r.data || {};
+                    const seg = r.seguimiento || {};
                     return (
                       <CTableRow key={r.id}>
                         <CTableDataCell className="fw-semibold">{d.nombre_completo || '—'}</CTableDataCell>
@@ -454,12 +517,10 @@ const ReclutaHome = () => {
                         <CTableDataCell>{[d.disponibilidad_dia, d.disponibilidad_horario].filter(Boolean).join(' · ') || '—'}</CTableDataCell>
                         <CTableDataCell>{contactoText(d)}</CTableDataCell>
                         <CTableDataCell>{fechaRegistro(r.created_at)}</CTableDataCell>
-                        <CTableDataCell className="text-center">
-                          <CButton size="sm" color="secondary" variant="ghost" onClick={() => openEdit(r.id)}
-                            title="Ver / editar" aria-label={`Ver o editar el registro de ${d.nombre_completo || ''}`}>
-                            <CIcon icon={cilPencil} />
-                          </CButton>
-                        </CTableDataCell>
+                        <CTableDataCell><GescaBadge k={seg.status?.status_general} /></CTableDataCell>
+                        <CTableDataCell><GescaBadge k={seg.status?.contra_status} /></CTableDataCell>
+                        <CTableDataCell><Pago pago={seg.beta} /></CTableDataCell>
+                        <CTableDataCell><Pago pago={seg.latido} /></CTableDataCell>
                       </CTableRow>
                     );
                   })}

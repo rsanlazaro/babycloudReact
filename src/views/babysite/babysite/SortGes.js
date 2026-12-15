@@ -265,6 +265,34 @@ const CitaDiagnosticoToggle = ({ locked, onClick }) => (
   </CButton>
 );
 
+// Register created from the form the GESCA filled herself (Baby Cloud → Recluta):
+// what she wrote that has no field in Alta Gesca (the rest was copied there).
+const FormularioGescaInfo = ({ candidate }) => {
+  const f = candidate.formulario || {};
+  const fecha = candidate.formulario_fecha ? new Date(candidate.formulario_fecha) : null;
+  const contacto = f.contacto === 'Reclutadora' ? `Reclutadora${f.reclutador ? ` · ${f.reclutador}` : ''}`
+    : f.contacto === 'Recomendación' ? `Recomendación${f.recomendado_por ? ` · ${f.recomendado_por}` : ''}`
+    : f.contacto;
+  const rows = [
+    ['Llenado por', candidate.formulario_recluta ? `La GESCA, desde la cuenta de ${candidate.formulario_recluta}` : 'La GESCA'],
+    ['Fecha', fecha && !isNaN(fecha) ? fecha.toLocaleDateString('es-MX') : null],
+    ['Abortos', f.abortos],
+    ['Complicaciones', f.complicaciones],
+    ['Tipo de sangre (según el formulario)', f.tipo_sangre],
+    ['Método anticonceptivo (según el formulario)', f.metodo_anticonceptivo],
+    ['Cita en oficina', [f.disponibilidad_dia, f.disponibilidad_horario].filter(Boolean).join(' · ')],
+    ['Contacto', contacto],
+  ].filter(([, v]) => v);
+  return (
+    <div className="my-2 p-2 small rounded" style={{ border: '1px solid #d97ea1', backgroundColor: '#fdf2f6', maxWidth: 520 }}>
+      <div className="fw-semibold mb-1" style={{ color: '#b85a80' }}>
+        Información del formulario llenado por la propia GESCA
+      </div>
+      {rows.map(([k, v]) => <div key={k}><span className="text-muted">{k}:</span> {v}</div>)}
+    </div>
+  );
+};
+
 const SortGes = () => {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -3177,6 +3205,12 @@ const SortGes = () => {
                 <div>
                   <h3 className="mb-1" style={{ color: '#5856d6' }}>
                     {candidate.nombre_completo || `Candidato #${candidate.id}`}
+                    {candidate.origen === 'formulario_gesca' && (
+                      <CBadge className="ms-2 align-middle" style={{ backgroundColor: '#d97ea1', fontSize: '0.7rem' }}
+                        title="Registro creado desde el formulario que llenó la propia GESCA (Baby Cloud)">
+                        Formulario GESCA
+                      </CBadge>
+                    )}
                   </h3>
                   <p className="text-muted mb-1">
                     {[candidate.direccion, candidate.numero].filter(Boolean).join(' ')}
@@ -3185,6 +3219,7 @@ const SortGes = () => {
                     {[candidate.postal, candidate.ciudad, candidate.estado].filter(Boolean).join(' - ')}
                   </p>
                   <p className="text-muted mb-1">{candidate.telefono}</p>
+                  {candidate.origen === 'formulario_gesca' && <FormularioGescaInfo candidate={candidate} />}
                   <p className="mb-1 d-flex align-items-center gap-2 flex-wrap">
                     <span>Status: <CBadge color={statusInfo.color}>{statusInfo.label}</CBadge></span>
                     {statusGeneralInfo && (

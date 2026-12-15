@@ -19,6 +19,13 @@ import { Link, useNavigate } from 'react-router-dom';
 import api from '../../../services/api';
 import { getIncidenciaCategoria, computeCitaStatus } from '../../../config/citaPreviaCatalogs';
 
+// Register created from the form the GESCA filled herself (Baby Cloud → Recluta)
+const OrigenBadge = ({ c }) => (c.origen === 'formulario_gesca' ? (
+  <CBadge className="ms-1" style={{ backgroundColor: '#d97ea1', fontSize: '0.65rem', verticalAlign: 'middle' }}
+    title="Registro creado desde el formulario que llenó la propia GESCA (Baby Cloud)">Formulario GESCA</CBadge>
+) : null);
+
+
 // ─────────────────────────────────────────────────────────────
 // Constants
 // ─────────────────────────────────────────────────────────────
@@ -747,7 +754,7 @@ const DataGescaTable = ({ rows, sortConfig, onSort, onEdit, onDelete, searchTerm
           <CTableRow key={c.id}>
             <CTableDataCell>
               <Link to={`/babysite/sortGes/${c.id}`} className="text-decoration-none"
-                style={{ color: '#5856d6', fontWeight: 500 }}>{c.nombre_completo || '-'}</Link>
+                style={{ color: '#5856d6', fontWeight: 500 }}>{c.nombre_completo || '-'}</Link><OrigenBadge c={c} />
             </CTableDataCell>
             <CTableDataCell>
               <strong style={{ color: calculateAge(c.fecha_nacimiento) > 35 ? '#dc3545' : '#0098b3' }}>
@@ -836,7 +843,7 @@ const AdmisionesTable = ({
               <CTableDataCell className="text-center">—</CTableDataCell>
               <CTableDataCell>
                 <Link to={`/babysite/sortGes/${c.id}`} className="text-decoration-none"
-                  style={{ color: '#5856d6', fontWeight: 500 }}>{c.nombre_completo || '-'}</Link>
+                  style={{ color: '#5856d6', fontWeight: 500 }}>{c.nombre_completo || '-'}</Link><OrigenBadge c={c} />
               </CTableDataCell>
 
               {/* Vínculo — read-only; set at candidate creation/edit time, not per-tab */}
@@ -986,7 +993,7 @@ const AttPreviaTable = ({
               <CTableDataCell className="text-center">—</CTableDataCell>
               <CTableDataCell>
                 <Link to={`/babysite/sortGes/${c.id}`} className="text-decoration-none"
-                  style={{ color: '#5856d6', fontWeight: 500 }}>{c.nombre_completo || '-'}</Link>
+                  style={{ color: '#5856d6', fontWeight: 500 }}>{c.nombre_completo || '-'}</Link><OrigenBadge c={c} />
               </CTableDataCell>
 
               {/* Dr. Tratante — read-only (getAttPreviaInfo) */}
@@ -1088,7 +1095,7 @@ const PsicologiaTable = ({
               <CTableDataCell className="text-center">—</CTableDataCell>
               <CTableDataCell>
                 <Link to={`/babysite/sortGes/${c.id}`} className="text-decoration-none"
-                  style={{ color: '#5856d6', fontWeight: 500 }}>{c.nombre_completo || '-'}</Link>
+                  style={{ color: '#5856d6', fontWeight: 500 }}>{c.nombre_completo || '-'}</Link><OrigenBadge c={c} />
               </CTableDataCell>
               <CTableDataCell>
                 <CBadge color={stInfo.color} style={{ fontSize: '0.75rem' }}>{stInfo.label}</CBadge>
