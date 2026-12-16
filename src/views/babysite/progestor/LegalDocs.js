@@ -48,6 +48,7 @@ import pdfConfidencialidad        from '../documents/contrato-confidencialidad.p
 import pdfTerminos                from '../documents/terminos-condiciones.pdf';
 import pdfInformacionGestante     from '../documents/informacion-gestante.pdf';
 import pdfDeclaracionInfoPersonal from '../documents/declaracion-informacion-personal.pdf';
+import pdfActaVehiculos         from '../documents/acta-administrativa-uso-vehiculos-no-autorizados.pdf';
 
 // Then update LEGAL_DOCS to use the imported variables instead of string paths:
 const LEGAL_DOCS = [
@@ -128,6 +129,14 @@ const LEGAL_DOCS = [
     file: pdfDeclaracionInfoPersonal,
     color: 'success',
     permissionKey: 'declaracionInfoPersonal',
+  },
+  {
+    // No permission of its own yet: shown to everyone who can open Documentos legales (access_84)
+    id: 'acta-uso-vehiculos',
+    title: 'Acta administrativa uso de vehículos no autorizados',
+    file: pdfActaVehiculos,
+    color: 'danger',
+    permissionKey: 'general',
   },
 ];
 
