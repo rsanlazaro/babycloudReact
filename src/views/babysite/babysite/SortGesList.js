@@ -17,7 +17,7 @@ import {
 } from '@coreui/icons';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../../../services/api';
-import { getIncidenciaCategoria, computeCitaStatus } from '../../../config/citaPreviaCatalogs';
+import { getIncidenciaCategoria, computeCitaStatus, isCitaAtendida } from '../../../config/citaPreviaCatalogs';
 
 // Register created from the form the GESCA filled herself (Baby Cloud → Recluta)
 const OrigenBadge = ({ c }) => (c.origen === 'formulario_gesca' ? (
@@ -112,7 +112,8 @@ const getPrimeraConsultaStatus = (candidate) => {
   const inicialesCitas = rows.filter(r => r.sub_tab === 'iniciales');
   if (inicialesCitas.length === 0) return '';
   const first = inicialesCitas[0]; // backend orders by created_at ASC — this is the first-created cita
-  const bothCompletado = first.status === 'completado' && first.status_resultados === 'completado';
+  // Cita atendida = confirmed by WhatsApp and its date passed (or the old "Completada")
+  const bothCompletado = isCitaAtendida(first) && first.status_resultados === 'completado';
   if (bothCompletado) return 'completado';
   if (!first.fecha_cita) return 'programar';
   if (first.final) {
@@ -163,7 +164,8 @@ const getTratPrevioStatus = (candidate) => {
   const tratCitas = rows.filter(r => r.sub_tab === 'tratamiento_previo');
   if (tratCitas.length === 0) return '';
   const first = tratCitas[0]; // backend orders by created_at ASC — this is the first-created cita
-  const bothCompletado = first.status === 'completado' && first.status_resultados === 'completado';
+  // Cita atendida = confirmed by WhatsApp and its date passed (or the old "Completada")
+  const bothCompletado = isCitaAtendida(first) && first.status_resultados === 'completado';
   if (bothCompletado) return 'completado';
   if (first.final) {
     const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
@@ -276,7 +278,7 @@ const getAcoDateColor = (dateStr) => {
 // getProximaActInfo below to name which sub-tab a cita-derived date came from.
 const CITA_PREVIA_SUBTAB_LABELS = {
   iniciales:          'Iniciales',
-  tratamiento_previo: 'Tratamiento previo',
+  tratamiento_previo: 'Consultas / Tratamiento previo',
   prepa_transfer:     'Prepa/Transfer',
   pre_natal:          'Pre Natal',
   materno_fetal:      'Materno Fetal',
@@ -1007,14 +1009,13 @@ const AttPreviaTable = ({
               </CTableDataCell>
 
               {/* Status cita — read-only, of that same cita, with the Cita Previa
-                  rules (computeCitaStatus): the date while it is upcoming (+ R
-                  when reagendada), Completada, Reagendar or Por agendar */}
+                  rules (computeCitaStatus): Programar, Programada, Reagendada,
+                  Confirmada, Revisar, Alerta incidencia or Posible descarte */}
               <CTableDataCell>
                 {(() => {
                   if (!lastCita) return '—';
                   const st = computeCitaStatus(lastCita);
-                  if (st.date) return <FechaR ymd={st.date} reagendada={st.reagendada} style={{ fontWeight: 600 }} />;
-                  return <span style={{ color: st.color === 'danger' ? '#dc3545' : st.color === 'success' ? '#198754' : undefined, fontWeight: 600 }}>{st.label}</span>;
+                  return <CBadge color={st.color}>{st.label}</CBadge>;
                 })()}
               </CTableDataCell>
 
