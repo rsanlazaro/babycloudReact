@@ -97,6 +97,8 @@ const accessNames = [
   { key: 'access_30', name: 'Alterar Documentación (Sort_GESCA)', module: 'Babysite', section: 'Listado Sort_GESCA' },
   { key: 'access_31', name: 'Start Programa', module: 'Babysite', section: 'Listado Sort_GESCA' },
   { key: 'access_32', name: 'Alta Seguro', module: 'Babysite', section: 'Listado Sort_GESCA' },
+  // "Ver y editar" = opens Preparación 5, 6, 7 without asking for the admin password
+  { key: 'access_97', name: 'Abrir más de 4 Preparaciones sin contraseña', module: 'Babysite', section: 'Listado Sort_GESCA' },
   { key: 'access_33', name: 'Listado Sort_IPS', module: 'Babysite', section: 'Listado Sort_IPS' },
   { key: 'access_34', name: 'Alta Sort_IPS', module: 'Babysite', section: 'Listado Sort_IPS' },
   { key: 'access_35', name: 'Editar Sort_IPS', module: 'Babysite', section: 'Listado Sort_IPS' },

@@ -50,6 +50,8 @@ import {
   cilPeople,
   cilClipboard,
   cilCloudUpload,
+  cilVideo,
+  cilX,
   cilXCircle,
   cilLockLocked,
   cilLockUnlocked,
@@ -68,6 +70,11 @@ import {
   cilCheckAlt,
 } from '@coreui/icons';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import usePermissions from '../../../hooks/usePermissions';
+import { useUser } from '../../../context/AuthContext';
+import PERMISSIONS from '../../../config/permissions';
+import { computeBriefingStatus } from '../../../config/briefing';
+import './sortGesButtons.css';   // one button style for all of Sort_GESCA
 import {
   TIPO_PAGO_CONFIG, buildPagos, computeVidaVencimiento, formatFechaDMY,
 } from '../../../utils/seguroPagos';
@@ -78,7 +85,9 @@ import SeguroFormFields, {
 import {
   CITA_TIPOS, getMotivos, getMotivoLabel, getPrenatalLab, getIncidencias, getIncidenciaCategoria,
   getResolucionOptions, getInicialesAcceso, MOTIVOS_CITAS_INICIALES,
-  getCitaMotivoLabel, MOTIVO_OTRO_ESPECIFICAR, ASISTENCIA, MAX_CITAS_POR_SUBTAB, TIPOS_CITA_TRATAMIENTO_PREVIO, tieneTipoCita, computeCitaStatus, CITA_CONFIRMADA, isCitaConfirmada,
+  TIPO_CITA_TRANSFERENCIA, PRUEBAS_TRANSFER, ACCIONES_PRUEBA, esResultadoPositivo, esResultadoNegativo, parsePruebas, computeTransferRegistroStatus,
+  STATUS_HEX, esPreparacion, TIPO_CITA_PREPARACION, MAX_CITAS_CONTROL, MAX_REAGENDAS_CONTROL, CLINICAS_PREPA, parseTransferencia, computeTransferStatus,
+  getCitaMotivoLabel, CITA_STATUS, semanaCubre, ETAPA_PSICO_ABRIR, ETAPAS_PSICO, getEtapaPsico, MOTIVOS_PSICO, motivoPsicoDeEtapa, COMPLEMENTOS_PSICO, INCIDENCIAS_PSICO, psicoStatusDesdePrenatal, TIPO_CITA_ABRIR_PREVIA, MOTIVO_PRE_NATAL, MOTIVOS_ABRIR_PREVIA, ESPECIALIDADES, ESPECIALIDAD_OTRO, getEspecialidadLabel, CALENDARIO_PRENATAL, sugerirSemanaPrenatal, semanasPermitidas, semanaLabel, semanaOrden, ultimaSemanaPrenatal, RESOLUCION_OPTIONS_PRENATAL, MOTIVO_OTRO_ESPECIFICAR, ASISTENCIA, MAX_CITAS_POR_SUBTAB, TIPOS_CITA_TRATAMIENTO_PREVIO, tieneTipoCita, computeCitaStatus, CITA_CONFIRMADA, isCitaConfirmada,
   NO_ACUDIO_LIMIT, todayYmd, parseNoAcudio,
 } from '../../../config/citaPreviaCatalogs';
 
@@ -105,30 +114,27 @@ const TAB_CONFIG = [
 
 // Sub-tabs inside CITA PREVIA — each holds its own independent list of
 // "citas" (see citasPorTab state in the component).
+// "All": extra sub-tab listing the citas of the sections below (not a section itself)
+// that have one of these statuses
+const STATUS_EN_ALL = ['confirmada', 'programada', 'revisar', 'posible_descarte', 'alerta_incidencia'];
+const TAB_TODAS = 'todas';
+// Sub-tabs without a Laboratorios block
+const SIN_LABORATORIOS = ['pre_natal'];
 const CITA_PREVIA_TABS = [
   { id: 'iniciales',           label: 'Iniciales'           },
   { id: 'tratamiento_previo',  label: 'Consultas / Tratamiento previo' },
   { id: 'prepa_transfer',      label: 'Prepa/Transfer'      },
   { id: 'pre_natal',           label: 'Pre Natal'           },
-  { id: 'materno_fetal',       label: 'Materno Fetal'       },
 ];
 
 // "R" next to a cita date that was reagendada (after "Reagendar")
 const CitaR = () => (
   <span title="Fecha reagendada" aria-label="reagendada"
-    style={{ marginLeft: 6, padding: '0 4px', borderRadius: 3, background: '#fd7e14', color: '#fff', fontWeight: 800 }}>R</span>
+    style={{ marginLeft: 6, color: '#0b2e6f', fontWeight: 800, fontStyle: 'normal' }}>R</span>
 );
 
 // Cita Previa row header: text color of each automatic status (computeCitaStatus key)
-const CITA_STATUS_TEXT_COLOR = {
-  confirmada:        '#2196f3',
-  programada:        '#7a72b0',
-  reagendada:        '#fd7e14',
-  revisar:           '#e53935',
-  alerta_incidencia: '#e53935',
-  posible_descarte:  '#e53935',
-  programar:         '#6c757d',
-};
+const CITA_STATUS_TEXT_COLOR = STATUS_HEX;   // colors of the design (config/citaPreviaCatalogs.js)
 
 // Cita Previa → Dr tratante: these doctors, or "Otro" with the name typed
 const DR_TRATANTES = ['Alfredo Cervantes', 'Miguel Piña', 'Alan Villavicencio'];
@@ -140,6 +146,16 @@ const DR_TRATANTES_POR_SUBTAB = {
     otroLabel: 'Otro (especificar)',
     // names saved with the general list → the same doctor in this list
     alias: { 'Alfredo Cervantes': 'Dr. Alfredo Cervantes', 'Alan Villavicencio': 'Dr. Allan Villavicencio', 'Miguel Piña': 'Dr. Miguel Piña' },
+  },
+  pre_natal: {
+    doctores: ['Dr. Alfredo Cervantes', 'Dr. Allan Villavicencio', 'Dr. Miguel Piña'],
+    otroLabel: 'Otro (Especificar)',
+    alias: { 'Alfredo Cervantes': 'Dr. Alfredo Cervantes', 'Alan Villavicencio': 'Dr. Allan Villavicencio', 'Miguel Piña': 'Dr. Miguel Piña' },
+  },
+  prepa_transfer: {
+    doctores: ['Dr. Alfredo Cervantes', 'Dr. Allan Villavicencio', 'Dr. Mario Cristo'],
+    otroLabel: 'Otro (Especificar)',
+    alias: { 'Alfredo Cervantes': 'Dr. Alfredo Cervantes', 'Alan Villavicencio': 'Dr. Allan Villavicencio' },
   },
 };
 const getDrConfig = (subTab) => DR_TRATANTES_POR_SUBTAB[subTab] || { doctores: DR_TRATANTES, otroLabel: 'Otro', alias: {} };
@@ -230,6 +246,20 @@ const mapCita = (c) => ({
   recordatorio:          c.recordatorio          || '',
   tratamiento_bloqueado: Number(c.tratamiento_bloqueado) === 1 || c.tratamiento_bloqueado === true,
   asistencia:            c.asistencia            || '',
+  numero_preparacion:    c.numero_preparacion    || '',
+  clinica:               c.clinica               || '',
+  transferencia:         parseTransferencia(c.transferencia),
+  preparacion_id:        c.preparacion_id        || '',
+  pruebas:               parsePruebas(c.pruebas),
+  ip_asignado_id:        c.ip_asignado_id        || '',
+  especialidad:          c.especialidad          || '',
+  semana_prenatal:       c.semana_prenatal       || '',
+  nota_medica_url:       c.nota_medica_url       || '',
+  reporte_cita_url:      c.reporte_cita_url      || '',
+  historial:             parseNoAcudio(c.historial),   // same JSON-array parsing
+  incidencia_previa:     c.incidencia_previa     || '',
+  video_presentacion_url: c.video_presentacion_url || '',
+  video_evidencia_url:   c.video_evidencia_url   || '',
   resolucion:            c.resolucion            || '',
   incidencia:            c.incidencia            || '',
   no_acudio:             parseNoAcudio(c.no_acudio),
@@ -328,6 +358,8 @@ const FormularioGescaInfo = ({ candidate }) => {
 const SortGes = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const permisosRol = usePermissions();
+  const { user: usuarioActual } = useUser();
 
   const location = useLocation();
   // Other pages can open a specific tab, e.g. Listado de seguros → { state: { tab: 'seguro-med' } }
@@ -512,12 +544,18 @@ const SortGes = () => {
     motivo: '',
     complemento: '',
     complemento2: '',
-    programar: '',
+    programar: '',                  // Fecha de cita
     status: 'sin_dts',
-    asistencia: '',
+    asistencia: '',                 // 'asistio' = Cita concluida
     informe: '',
     incidencia: '',
-    historial: '',
+    historial: '',                  // protected notes (password)
+    confirmada: false,              // Confirmar WhatsApp
+    no_acudio: [],                  // reagendas
+    entrega_reporte: '',
+    resolucion: '',
+    observaciones: '',
+    eventos: [],                    // [{ fecha, evento, usuario }]
   };
   const [seguimientos, setSeguimientos] = useState([]);
   // Track which seguimiento accordion items are open (by id)
@@ -560,6 +598,22 @@ const SortGes = () => {
     recordatorio: '',
     tratamiento_bloqueado: false,   // lock next to Diagnóstico → blocks Prepa/Transfer
     asistencia: '',                 // "No Asistió" / "Confirmar": 'no_asistio' | 'asistio'
+    // Prepa/Transfer → Preparación
+    numero_preparacion: '',
+    clinica: '',
+    transferencia: null,            // { fecha, whatsapp, estado, historial }
+    // Transferencia register (tipo_cita 'transferencia')
+    preparacion_id: '',
+    pruebas: null,                  // { casera, beta, repeticion_beta, saco, latido }
+    ip_asignado_id: '',             // IP the GES is linked to (sort_ip_candidates.id)
+    especialidad: '',               // Pre Natal → "Abrir Cita Previa": Especialidad
+    semana_prenatal: '',            // Pre Natal → Tipo de cita: calendar key or off-calendar week
+    nota_medica_url: '',
+    reporte_cita_url: '',
+    historial: [],                  // [{ fecha, evento, usuario }]
+    incidencia_previa: '',          // Pre Natal → "Abrir Cita Previa": Incidencia previa
+    video_presentacion_url: '',
+    video_evidencia_url: '',
   };
   const [citaPreviaActiveTab, setCitaPreviaActiveTab] = useState(CITA_PREVIA_TABS[0].id);
   const [citasPorTab, setCitasPorTab] = useState(
@@ -645,43 +699,7 @@ const SortGes = () => {
     { value: 'psicometria',      label: 'Psicometría'        },
     { value: 'otro',             label: 'Otro'               },
   ];
-  const complementoOpts = [
-    { value: '', label: 'Seleccionar...' },
-    { value: 'inicial',              label: 'Inicial'              },
-    { value: 'seguimiento',          label: 'Seguimiento'          },
-    { value: 'retencion_emocional',  label: 'Retención emocional'  },
-    { value: 'puerperio',            label: 'Puerperio'            },
-    { value: 'alta_psicologica',     label: 'Alta psicológica'     },
-  ];
-  const complemento2Opts = [
-    { value: '', label: 'Seleccionar...' },
-    { value: 'semana_12',  label: 'Semana 12' },
-    { value: 'semana_16',  label: 'Semana 16' },
-    { value: 'semana_24',  label: 'Semana 24' },
-    { value: 'familiar',   label: 'Familiar'  },
-    { value: 'otro',       label: 'Otro'      },
-  ];
-  const segStatusOpts = [
-    { value: 'sin_dts',     label: 'Sin dts',     color: 'secondary' },
-    { value: 'programada',  label: 'Programada',  color: 'info'      },
-    { value: 'reprogramar', label: 'Reprogramar', color: 'warning'   },
-    { value: 'completado',  label: 'Completado',  color: 'success'   },
-  ];
-  const asistenciaOpts = [
-    { value: '', label: 'Seleccionar...' },
-    { value: 'asistio',          label: 'Asistió'             },
-    { value: 'no_asistio',       label: 'No asistió'          },
-    { value: 'reprogramar_ai',   label: 'Reprogramar (AI)'    },
-    { value: 'remarco',          label: 'Remarcó'             },
-    { value: 'otro',             label: 'Otro'                },
-  ];
-  const informeOpts = [
-    { value: '', label: 'Seleccionar...' },
-    { value: 'apta',              label: 'Apta'               },
-    { value: 'recomendable',      label: 'Recomendable'       },
-    { value: 'con_reserva',       label: 'Con reserva'        },
-    { value: 'alerta_incidencia', label: 'Alerta incidencia'  },
-  ];
+  // (Complemento 2 was removed from Seguimiento psicológico; its saved value is kept as is)
   const incidenciaOpts = [
     { value: '', label: 'Seleccionar...' },
     { value: 'sin_incidencias',     label: 'Sin incidencias'     },
@@ -1037,12 +1055,18 @@ const SortGes = () => {
         motivo:      s.motivo       || '',
         complemento: s.complemento  || '',
         complemento2:s.complemento2 || '',
-        programar:   s.programar    || '',
+        programar:   toDateInputValue(s.programar),
         status:      'sin_dts',      // always re-derived client-side from date
         asistencia:  s.asistencia   || '',
         informe:     s.informe      || '',
         incidencia:  s.incidencia   || '',
         historial:   s.historial    || '',
+        confirmada:  !!Number(s.confirmada),
+        no_acudio:   parseNoAcudio(s.no_acudio),
+        entrega_reporte: toDateInputValue(s.entrega_reporte),
+        resolucion:  s.resolucion   || '',
+        observaciones: s.observaciones || '',
+        eventos:     parseNoAcudio(s.eventos),   // same JSON-array parsing
       })));
 
       // ── Cita Previa ──────────────────────────────────────────
@@ -1051,11 +1075,18 @@ const SortGes = () => {
       // pre_natal / materno_fetal).
       const grouped = CITA_PREVIA_TABS.reduce((acc, tab) => ({ ...acc, [tab.id]: [] }), {});
       (citaPreviaRes.data || []).forEach((c) => {
+        // A sub-tab that no longer exists (e.g. Materno Fetal): left as it is in the
+        // database, not shown (re-bucketing would move it on its next save)
+        if (c.sub_tab && !grouped[c.sub_tab]) return;
         const bucket = grouped[c.sub_tab] ? c.sub_tab : CITA_PREVIA_TABS[0].id;
         grouped[bucket].push(mapCita(c));
       });
       setCitasPorTab(grouped);
       ensureCitasIniciales(grouped.iniciales);
+      ensureNumerosPreparacion(grouped.prepa_transfer);
+      fetchBriefing();   // on its own: the page still loads if it fails
+      fetchCitasControl();
+      fetchIps();
 
       setError(null);
     } catch (err) {
@@ -1717,6 +1748,7 @@ const SortGes = () => {
   // The PDF is downloaded with the session like every other API call; if it
   // fails, the preview shows the reason sent by the backend.
   const [pdfPreview, setPdfPreview] = useState(null); // { title, loading, url, error }
+  const [videoPreview, setVideoPreview] = useState(null); // { title, url }
 
   const closePdfPreview = () => {
     if (pdfPreview?.url) URL.revokeObjectURL(pdfPreview.url);
@@ -1820,18 +1852,43 @@ const SortGes = () => {
   };
 
   // ── Seguimiento Psicológico handlers ────────────────────────
-  const addSeguimiento = async () => {
+  // "Nuevo seguimiento": preselects the first SDG etapa already opened by its Pre Natal
+  // cita and not registered yet (else empty); `preset` overrides it
+  const addSeguimiento = async (preset = null) => {
+    const usadas = new Set(seguimientos.map(s => s.etapa));
+    const sugerida = preset ? null : ETAPAS_PSICO.find(e =>
+      e.semana != null && !usadas.has(e.key) && psicoStatusDesdePrenatal(prenatalDeSemana(e.semana)));
+    const nuevo = {
+      ...SEG_EMPTY,
+      ...(sugerida ? { etapa: sugerida.key, motivo: motivoPsicoDeEtapa(sugerida.key) } : {}),
+      ...(preset || {}),
+    };
     try {
-      const res = await api.post(
-        `/api/sort-ges/${id}/seguimiento`,
-        { ...SEG_EMPTY },
-        { withCredentials: true }
-      );
+      const res = await api.post(`/api/sort-ges/${id}/seguimiento`, nuevo, { withCredentials: true });
       const newId = res.data.id;
-      setSeguimientos(prev => [...prev, { id: newId, ...SEG_EMPTY }]);
-      setSeguimientoOpen(prev => [...prev, newId]);
+      setSeguimientos(prev => [...prev, { id: newId, ...nuevo }]);
+      if (!preset) setSeguimientoOpen(prev => [...prev, newId]);
+      return newId;
     } catch (err) {
       showNotification('danger', 'Error al crear el seguimiento');
+      return null;
+    }
+  };
+  // Pre Natal → when a cita gets its Fecha (Programada), the Seguimiento psicológico
+  // citas of that week are generated with their etapa preselected (once per etapa)
+  const generarSeguimientosPsico = async (semanaPrenatal) => {
+    if (!semanaPrenatal) return;
+    const usadas = new Set(seguimientos.map(s => s.etapa));
+    const etapas = ETAPAS_PSICO.filter(e => e.semana != null && !usadas.has(e.key) && semanaCubre(semanaPrenatal, e.semana));
+    for (const e of etapas) {
+      // eslint-disable-next-line no-await-in-loop
+      await addSeguimiento({
+        etapa: e.key, motivo: motivoPsicoDeEtapa(e.key),
+        eventos: [{ fecha: todayYmd(), evento: `Generada desde Pre Natal (${semanaLabel(semanaPrenatal)})`, usuario: usuarioActual?.username || '' }],
+      });
+    }
+    if (etapas.length) {
+      showNotification('info', `Seguimiento psicológico: ${etapas.map(e => e.label).join(', ')} ${etapas.length > 1 ? 'generadas' : 'generada'}`);
     }
   };
 
@@ -1847,6 +1904,45 @@ const SortGes = () => {
     } catch (err) {
       console.error('Error saving seguimiento:', err);
     }
+  };
+
+  // Several fields at once (full-row save, like updateSeguimiento)
+  const updateSegFields = async (segId, changes) => {
+    const seg = seguimientos.find(s => s.id === segId);
+    if (!seg) return;
+    setSeguimientos(prev => prev.map(s => s.id === segId ? { ...s, ...changes } : s));
+    try {
+      await api.put(`/api/sort-ges/${id}/seguimiento/${segId}`, { ...seg, ...changes }, { withCredentials: true });
+    } catch (err) {
+      console.error('Error saving seguimiento:', err);
+      showNotification('danger', 'Error al guardar el seguimiento');
+    }
+  };
+  const segConEvento = (seg, evento) => [
+    ...(seg.eventos || []), { fecha: todayYmd(), evento, usuario: usuarioActual?.username || '' },
+  ];
+
+  // ── Seguimiento psicológico ↔ Pre Natal ─────────────────────
+  // The Pre Natal cita of an SDG (the one whose Tipo de cita covers that week)
+  const prenatalDeSemana = (w) => {
+    const citas = (citasPorTab.pre_natal || []).filter(c => (c.tipo || 'cita') === 'cita' && c.semana_prenatal && semanaCubre(c.semana_prenatal, w));
+    return citas.find(c => c.fecha_cita) || citas[0] || null;
+  };
+  // Status of a seguimiento: its own once it has a Fecha de cita; before that, the
+  // one taken from its Pre Natal cita (Programar / Revisar) — "Abrir Cita Previa": Programar
+  const segStatus = (seg) => {
+    if (seg.programar) {
+      const st = computeCitaStatus({
+        fecha_cita: seg.programar, status: seg.confirmada ? CITA_CONFIRMADA : '',
+        asistencia: seg.asistencia === 'asistio' ? 'asistio' : '', no_acudio: seg.no_acudio, resolucion: seg.resolucion,
+        incidencia: seg.incidencia && seg.incidencia !== 'sin_incidencias' ? seg.incidencia : '',
+      });
+      return { key: st.key, label: st.key === 'asistio' ? 'Concluida' : st.label, hex: CITA_STATUS_TEXT_COLOR[st.key] || '#6c757d', reagendada: st.reagendada };
+    }
+    const etapa = getEtapaPsico(seg.etapa);
+    const desde = etapa?.semana != null ? psicoStatusDesdePrenatal(prenatalDeSemana(etapa.semana)) : 'programar';
+    const key = desde || 'programar';
+    return { key, label: CITA_STATUS[key].label, hex: CITA_STATUS_TEXT_COLOR[key] || '#6c757d', reagendada: false };
   };
 
   const deleteSeguimiento = async (segId) => {
@@ -1866,14 +1962,6 @@ const SortGes = () => {
   };
 
   // Auto-derive status from programar date
-  const deriveSeguimientoStatus = (seg) => {
-    if (!seg.programar) return 'sin_dts';
-    const hoy = new Date(); hoy.setHours(0,0,0,0);
-    const prog = new Date(seg.programar);
-    if (seg.asistencia === 'asistio') return 'completado';
-    if (prog < hoy) return 'reprogramar';
-    return 'programada';
-  };
 
   // Status General / Contra Status are calculated by the backend from the
   // Cita Previa rows (and the seguro): reload them after a cita changes
@@ -1916,6 +2004,31 @@ const SortGes = () => {
     }
   };
 
+  // Prepa/Transfer: every Preparación has a number. Those without one (created
+  // before numbering existed) get the next numbers, in creation order, on load.
+  // New ones get "highest + 1" when created; the number stays editable.
+  const ensureNumerosPreparacion = async (prepaLoaded = []) => {
+    const preps = prepaLoaded.filter(c => (c.tipo || 'cita') !== 'laboratorio' && c.tipo_cita !== TIPO_CITA_TRANSFERENCIA);
+    const sinNumero = preps.filter(c => !Number(c.numero_preparacion)).sort((a, b) => a.id - b.id);
+    if (!sinNumero.length) return;
+    let siguiente = Math.max(0, ...preps.map(c => Number(c.numero_preparacion) || 0));
+    const asignados = {};
+    sinNumero.forEach(c => { siguiente += 1; asignados[c.id] = siguiente; });
+    setCitasPorTab(prev => ({
+      ...prev,
+      prepa_transfer: (prev.prepa_transfer || []).map(c => asignados[c.id] ? { ...c, numero_preparacion: asignados[c.id] } : c),
+    }));
+    try {
+      await Promise.all(sinNumero.map(c => api.put(
+        `/api/sort-ges/${id}/cita-previa/${c.id}`,
+        { sub_tab: 'prepa_transfer', ...c, tipo_cita: c.tipo_cita || TIPO_CITA_PREPARACION, numero_preparacion: asignados[c.id] },
+        { withCredentials: true }
+      )));
+    } catch (err) {
+      console.error('Error numbering preparaciones:', err);
+    }
+  };
+
   const addCita = async (tabId, tipo = 'cita', preset = {}) => {
     try {
       const res = await api.post(
@@ -1924,6 +2037,14 @@ const SortGes = () => {
         { withCredentials: true }
       );
       const nueva = mapCita(res.data);
+      // A preset value the server didn't keep (e.g. Número de preparación) stays
+      // on screen and is saved again
+      const perdidos = Object.keys(preset).filter(k => preset[k] && !nueva[k]);
+      if (perdidos.length) {
+        perdidos.forEach(k => { nueva[k] = preset[k]; });
+        api.put(`/api/sort-ges/${id}/cita-previa/${nueva.id}`, { sub_tab: tabId, ...nueva }, { withCredentials: true })
+          .catch(err => console.error('Error saving new cita fields:', err));
+      }
       setCitasPorTab(prev => ({ ...prev, [tabId]: [...prev[tabId], nueva] }));
       setCitasAbiertas(prev => ({ ...prev, [nueva.id]: true }));
       refreshStatus();
@@ -1966,8 +2087,325 @@ const SortGes = () => {
   const [noAcudioPrompt, setNoAcudioPrompt] = useState(null); // { tabId, citaId }
   // Dr tratante → "Otro" chosen but the name not typed yet (per cita)
   const [drOtro, setDrOtro] = useState({});
+
+  // ── Prepa/Transfer → Clínica · Citas de control · Transferencia ──
+  const [clinicaOtro, setClinicaOtro] = useState({});            // "Otro (Especificar)" chosen, name not typed yet
+  const [controlesPorCita, setControlesPorCita] = useState({});  // { citaId: [control, …] } in number order
+  const [transferConfirm, setTransferConfirm] = useState(null);  // { tabId, citaId, accion: 'confirmar' | 'anular' }
+
+  const mapControl = (r) => ({
+    id: r.id, cita_id: r.cita_id, numero: r.numero,
+    observaciones: r.observaciones || '', fecha: r.fecha || '',
+    status: r.status || '', asistencia: r.asistencia || '',
+    no_acudio: parseNoAcudio(r.no_acudio),
+  });
+  const fetchCitasControl = async () => {
+    try {
+      const res = await api.get(`/api/sort-ges/${id}/citas-control`, { withCredentials: true });
+      const by = {};
+      (res.data || []).forEach(r => { (by[r.cita_id] = by[r.cita_id] || []).push(mapControl(r)); });
+      setControlesPorCita(by);
+    } catch (err) {
+      console.error('Error loading citas de control:', err);
+    }
+  };
+  const addCitaControl = async (citaId) => {
+    try {
+      const res = await api.post(`/api/sort-ges/${id}/citas-control`, { cita_id: citaId }, { withCredentials: true });
+      setControlesPorCita(prev => ({ ...prev, [citaId]: [...(prev[citaId] || []), mapControl(res.data)] }));
+    } catch (err) {
+      console.error('Error creating cita de control:', err);
+      const st = err.response?.status;
+      showNotification(st === 409 ? 'warning' : 'danger',
+        st === 404 && !err.response?.data?.message
+          ? 'El servidor todavía no tiene las citas de control: hay que reiniciar el backend'
+          : err.response?.data?.message || 'Error al crear la cita de control');
+    }
+  };
+  // Full-row save (like updateCita)
+  const updateControl = async (citaId, controlId, changes) => {
+    const current = (controlesPorCita[citaId] || []).find(c => c.id === controlId);
+    if (!current) return;
+    const updated = { ...current, ...changes };
+    setControlesPorCita(prev => ({
+      ...prev, [citaId]: (prev[citaId] || []).map(c => c.id === controlId ? updated : c),
+    }));
+    try {
+      await api.put(`/api/sort-ges/${id}/citas-control/${controlId}`, updated, { withCredentials: true });
+    } catch (err) {
+      console.error('Error saving cita de control:', err);
+      showNotification('danger', 'Error al guardar la cita de control');
+    }
+  };
+  // Reagendar: the date goes to the history (with its WhatsApp / Completada state) and is cleared
+  const reagendarControl = (citaId, ctrl) => {
+    const total = (controlesPorCita[citaId] || []).reduce((n, c) => n + (c.no_acudio || []).length, 0);
+    if (total >= MAX_REAGENDAS_CONTROL) {
+      showNotification('warning', `Las citas de control solo se pueden reagendar ${MAX_REAGENDAS_CONTROL} veces en total`);
+      return;
+    }
+    return updateControl(citaId, ctrl.id, {
+    no_acudio: [...(ctrl.no_acudio || []), {
+      fecha_cita: ctrl.fecha, remarcada: todayYmd(), confirmada: ctrl.status === 'confirmado',
+      ...(ctrl.asistencia ? { asistencia: ctrl.asistencia } : {}),
+    }],
+    fecha: '', status: '', asistencia: '',
+    });
+  };
+
+  // Transferencia of a preparación (JSON in the cita's `transferencia`)
+  const updateTransfer = (tabId, cita, changes) =>
+    updateCita(tabId, cita.id, 'transferencia', { ...parseTransferencia(cita.transferencia), ...changes });
+  // "Confirmar Transfer" opens the Transferencia register of that preparación
+  // (once): its date, Dr tratante and Clínica are copied, then editable there.
+  const abrirTransferencia = async (tabId, prep) => {
+    const ya = (citasPorTab[tabId] || []).find(c => c.tipo_cita === TIPO_CITA_TRANSFERENCIA && String(c.preparacion_id) === String(prep.id));
+    if (ya) { setCitasAbiertas(prev => ({ ...prev, [ya.id]: true })); return; }
+    await addCita(tabId, 'cita', {
+      tipo_cita: TIPO_CITA_TRANSFERENCIA,
+      preparacion_id: prep.id,
+      numero_preparacion: prep.numero_preparacion || null,
+      fecha_cita: parseTransferencia(prep.transferencia).fecha || '',
+      dr_tratante: prep.dr_tratante || '',
+      clinica: prep.clinica || '',
+      ip_asignado_id: prep.ip_asignado_id || '',
+    });
+    showNotification('success', 'Transferencia abierta');
+  };
+
+  // The Transferencia register carries its preparación's number:
+  // changing the number of the preparación renumbers its Transferencia too.
+  const cambiarNumeroPreparacion = (tabId, prep, valor) => {
+    updateCita(tabId, prep.id, 'numero_preparacion', valor);
+    (citasPorTab[tabId] || [])
+      .filter(c => c.tipo_cita === TIPO_CITA_TRANSFERENCIA && String(c.preparacion_id) === String(prep.id))
+      .forEach(t => updateCita(tabId, t.id, 'numero_preparacion', valor));
+  };
+  // Number shown for a Transferencia: its preparación's current one (falls back to the stored copy)
+  const numeroTransferencia = (tabId, transfer) => {
+    const prep = (citasPorTab[tabId] || []).find(c => String(c.id) === String(transfer.preparacion_id));
+    return (prep && prep.numero_preparacion) || transfer.numero_preparacion || '';
+  };
+
+  // ── Transferencia register → IP asignado + videos ───────────
+  const [ipsList, setIpsList] = useState([]);   // [{ id, nombre_completo }] for "IP asignado"
+  const fetchIps = async () => {
+    try {
+      const res = await api.get('/api/sort-ip', { withCredentials: true });
+      setIpsList((res.data || []).map(r => ({ id: r.id, nombre: r.nombre_completo || `IP #${r.id}` }))
+        .sort((a, b) => a.nombre.localeCompare(b.nombre)));
+    } catch (err) {
+      console.error('Error loading IPs:', err);
+    }
+  };
+  const TRANSFER_VIDEOS = [
+    { key: 'presentacion', field: 'video_presentacion_url', label: 'Video de presentación' },
+    { key: 'evidencia',    field: 'video_evidencia_url',    label: 'Video Evidencia Transferencia' },
+  ];
+  const MAX_VIDEO_MB = 100;
+  const [videoUploading, setVideoUploading] = useState({});   // { `${citaId}_${key}`: progress }
+  const uploadTransferVideo = async (tabId, cita, video, file) => {
+    if (!file) return;
+    if (!file.type.startsWith('video/')) { showNotification('warning', 'Selecciona un archivo de video'); return; }
+    if (file.size > MAX_VIDEO_MB * 1024 * 1024) { showNotification('warning', `El video no puede pesar más de ${MAX_VIDEO_MB}MB`); return; }
+    const k = `${cita.id}_${video.key}`;
+    try {
+      setVideoUploading(prev => ({ ...prev, [k]: 0 }));
+      const sigRes = await api.get('/api/upload/transfer-video-signature', {
+        params: { citaId: cita.id, video: video.key }, withCredentials: true,
+      });
+      const { timestamp, signature, publicId, assetFolder, cloudName, apiKey } = sigRes.data;
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('api_key', apiKey);
+      fd.append('timestamp', timestamp);
+      fd.append('signature', signature);
+      fd.append('public_id', publicId);
+      fd.append('asset_folder', assetFolder);
+      fd.append('overwrite', 'true');
+      const secureUrl = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `https://api.cloudinary.com/v1_1/${cloudName}/video/upload`);
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) setVideoUploading(prev => ({ ...prev, [k]: Math.round(e.loaded * 100 / e.total) }));
+        };
+        xhr.onload = () => (xhr.status === 200 ? resolve(JSON.parse(xhr.responseText).secure_url) : reject(new Error('Upload failed')));
+        xhr.onerror = () => reject(new Error('Upload failed'));
+        xhr.send(fd);
+      });
+      updateCita(tabId, cita.id, video.field, secureUrl);
+      showNotification('success', `Video "${file.name}" subido`);
+    } catch (err) {
+      console.error('Error uploading transfer video:', err);
+      showNotification('danger', err.response?.status === 404 && !err.response?.data?.message
+        ? 'El servidor todavía no tiene la subida de videos: hay que reiniciar el backend'
+        : err.response?.data?.message || 'Error al subir el video');
+    } finally {
+      setVideoUploading(prev => { const n = { ...prev }; delete n[k]; return n; });
+    }
+  };
+
+  // "IP asignado" picker (Preparación and Transferencia): a select; once chosen, the IP's
+  // name links to its register, and ✕ clears it to pick another.
+  const renderIpAsignado = (tabId, cita) => {
+    const ip = ipsList.find(x => String(x.id) === String(cita.ip_asignado_id));
+    return cita.ip_asignado_id ? (
+      <>
+        <a href={`/babysite/ips/${cita.ip_asignado_id}`} className="fst-italic small"
+          onClick={(e) => { e.preventDefault(); navigate(`/babysite/ips/${cita.ip_asignado_id}`); }}
+          title="Abrir el registro de la IP">
+          {ip ? ip.nombre : `IP #${cita.ip_asignado_id}`}
+        </a>
+        <CButton size="sm" color="secondary" variant="ghost" className="py-0 px-1"
+          onClick={() => updateCita(tabId, cita.id, 'ip_asignado_id', '')}
+          title="Quitar / cambiar la IP asignada" aria-label="Quitar IP asignada">
+          <CIcon icon={cilX} size="sm" />
+        </CButton>
+      </>
+    ) : (
+      <CFormSelect size="sm" style={{ maxWidth: 260 }} value="" aria-label="IP asignado"
+        onChange={(e) => e.target.value && updateCita(tabId, cita.id, 'ip_asignado_id', e.target.value)}>
+        <option value="">Seleccionar IP…</option>
+        {ipsList.map(x => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+      </CFormSelect>
+    );
+  };
+
+  // Changing an already chosen result (asks first). The ACO / descarte action
+  // belonged to the old result, so it's cleared.
+  const [resultadoCambio, setResultadoCambio] = useState(null);
+
+  // Preparación 5, 6, 7 → admin permission (admin password, verified by the backend)
+  const PREPAS_LIBRES = 4;
+  // Roles: "Abrir más de 4 Preparaciones sin contraseña" (access_97) at "Ver y editar" skips the password
+  const sinPermisoPrepas = !permisosRol.canEdit(PERMISSIONS.SORT_GES_PREPAS_EXTRA);
+  const [prepaPermiso, setPrepaPermiso] = useState(null);   // { tabId, tipo, preset }
+  const [prepaPermisoPwd, setPrepaPermisoPwd] = useState('');
+  const [prepaPermisoError, setPrepaPermisoError] = useState('');
+  const cerrarPrepaPermiso = () => { setPrepaPermiso(null); setPrepaPermisoPwd(''); setPrepaPermisoError(''); };
+  // The admin password is checked by the backend
+  const confirmarPrepaPermiso = async () => {
+    try {
+      const res = await api.post('/api/sort-ges/admin-permission', { password: prepaPermisoPwd }, { withCredentials: true });
+      if (!res.data?.ok) { setPrepaPermisoError('Contraseña incorrecta'); return; }
+    } catch (err) {
+      setPrepaPermisoError(err.response?.status === 404
+        ? 'El servidor todavía no tiene esta verificación: hay que reiniciar el backend'
+        : 'No se pudo verificar la contraseña');
+      return;
+    }
+    const pp = prepaPermiso;
+    cerrarPrepaPermiso();
+    if (pp) addCita(pp.tabId, pp.tipo, pp.preset);
+  };   // { tabId, cita, prueba, valor }
+
+  // ── Transferencia register → pruebas ─────────────────────────
+  const updatePrueba = (tabId, cita, key, changes) => {
+    const pruebas = parsePruebas(cita.pruebas);
+    updateCita(tabId, cita.id, 'pruebas', { ...pruebas, [key]: { ...pruebas[key], ...changes } });
+  };
+  const reagendarPrueba = (tabId, cita, key) => {
+    const p = parsePruebas(cita.pruebas)[key];
+    updatePrueba(tabId, cita, key, {
+      historial: [...p.historial, { fecha_anterior: p.fecha, remarcada: todayYmd(), whatsapp: !!p.whatsapp }],
+      fecha: '', whatsapp: false,
+    });
+  };
+  const [pruebaUploading, setPruebaUploading] = useState({});   // { `${citaId}_${key}`: progress }
+  const uploadPruebaPdf = async (tabId, cita, key, file) => {
+    if (!checkPdf(file)) return;
+    const k = `${cita.id}_${key}`;
+    try {
+      setPruebaUploading(prev => ({ ...prev, [k]: 0 }));
+      const sigRes = await api.get('/api/upload/transfer-prueba-signature', {
+        params: { citaId: cita.id, prueba: key }, withCredentials: true,
+      });
+      const { timestamp, signature, publicId, assetFolder, cloudName, apiKey } = sigRes.data;
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('api_key', apiKey);
+      fd.append('timestamp', timestamp);
+      fd.append('signature', signature);
+      fd.append('public_id', publicId);
+      fd.append('asset_folder', assetFolder);
+      fd.append('overwrite', 'true');
+      fd.append('resource_type', 'raw');
+      const secureUrl = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `https://api.cloudinary.com/v1_1/${cloudName}/raw/upload`);
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) setPruebaUploading(prev => ({ ...prev, [k]: Math.round(e.loaded * 100 / e.total) }));
+        };
+        xhr.onload = () => (xhr.status === 200 ? resolve(JSON.parse(xhr.responseText).secure_url) : reject(new Error('Upload failed')));
+        xhr.onerror = () => reject(new Error('Upload failed'));
+        xhr.send(fd);
+      });
+      updatePrueba(tabId, cita, key, { pdf_url: secureUrl });
+      showNotification('success', `PDF "${file.name}" subido`);
+    } catch (err) {
+      console.error('Error uploading prueba PDF:', err);
+      showNotification('danger', err.response?.data?.message || 'Error al subir el PDF');
+    } finally {
+      setPruebaUploading(prev => { const n = { ...prev }; delete n[k]; return n; });
+    }
+  };
+  const verPruebaPdf = async (cita, prueba) => {
+    const title = `${prueba.label.replace('Fecha ', '')} — Transferencia ${numeroTransferencia('prepa_transfer', cita)}`;
+    setPdfPreview({ title, loading: true, url: null, error: '' });
+    try {
+      const res = await api.get('/api/upload/transfer-prueba-stream', {
+        params: { citaId: cita.id, prueba: prueba.key }, responseType: 'blob', withCredentials: true,
+      });
+      setPdfPreview({ title, loading: false, url: URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' })), error: '' });
+    } catch (err) {
+      let message = err.response ? `No se pudo abrir el PDF (error ${err.response.status})` : 'No se pudo conectar con el servidor';
+      const data = err.response?.data;
+      if (data instanceof Blob) { try { message = JSON.parse(await data.text()).message || message; } catch (_) { /* not JSON */ } }
+      setPdfPreview({ title, loading: false, url: null, error: message });
+    }
+  };
+
+  const reagendarTransfer = (tabId, cita) => {
+    const t = parseTransferencia(cita.transferencia);
+    updateTransfer(tabId, cita, {
+      historial: [...t.historial, { fecha_anterior: t.fecha, remarcada: todayYmd(), whatsapp: !!t.whatsapp }],
+      fecha: '', whatsapp: false,
+    });
+  };
+  // ── Alta Gesca → Briefing (Plática inicial) ─────────────────
+  // Saved on its own (PUT /briefing with one action); the backend checks each
+  // action and adds it to the history with the date and the user.
+  const BRIEFING_EMPTY = { fecha: '', asistencia: '', resultado: '', reagendas: 0, historial: [] };
+  const [briefing, setBriefing] = useState(BRIEFING_EMPTY);
+  const [briefingBusy, setBriefingBusy] = useState(false);
+  const [briefingConfirm, setBriefingConfirm] = useState(null);   // 'confirmar_entrada' | 'descartar'
+  const fetchBriefing = async () => {
+    try {
+      const res = await api.get(`/api/sort-ges/${id}/briefing`, { withCredentials: true });
+      setBriefing({ ...BRIEFING_EMPTY, ...(res.data || {}) });
+    } catch (err) {
+      console.error('Error loading briefing:', err);
+    }
+  };
+  const briefingAccion = async (accion, extra = {}) => {
+    if (briefingBusy) return;
+    setBriefingBusy(true);
+    try {
+      const res = await api.put(`/api/sort-ges/${id}/briefing`, { accion, ...extra }, { withCredentials: true });
+      setBriefing({ ...BRIEFING_EMPTY, ...res.data });
+    } catch (err) {
+      console.error('Error saving briefing:', err);
+      if (err.response?.data?.briefing) setBriefing({ ...BRIEFING_EMPTY, ...err.response.data.briefing });
+      showNotification(err.response?.status === 409 ? 'warning' : 'danger',
+        err.response?.data?.message || 'Error al guardar el briefing');
+    } finally {
+      setBriefingBusy(false);
+    }
+  };
+
   // Cita Previa cards opened by the user (collapsed by default; a new one opens)
   const [citasAbiertas, setCitasAbiertas] = useState({});
+
   const toggleCita = (citaId) => setCitasAbiertas(prev => ({ ...prev, [citaId]: !prev[citaId] }));
 
   const registerNoAcudio = async (tabId, citaId) => {
@@ -1982,7 +2420,9 @@ const SortGes = () => {
       fecha_cita: cita.fecha_cita, remarcada: todayYmd(), confirmada: isCitaConfirmada(cita),
       ...(cita.asistencia ? { asistencia: cita.asistencia } : {}),
     }];
-    const ok = await updateCitaFields(tabId, citaId, { no_acudio: history, fecha_cita: '', status: '', asistencia: '' });
+    const ok = await updateCitaFields(tabId, citaId, {
+      no_acudio: history, fecha_cita: '', status: '', asistencia: '', historial: conEvento(cita, 'Reagendada'),
+    });
     // Unlock "Fecha cita" so the new date can be selected (lock state is saved with Alta Gesca)
     const lockKey = `cita_${tabId}_${citaId}.fecha_cita`;
     if (ok && lockedFields[lockKey]) {
@@ -2362,88 +2802,8 @@ const SortGes = () => {
   };
 
   // ── Seguimiento input (scoped by segId) ──────────────────────
-  const renderSegInput = (segId, field, value, type = 'text', placeholder = '') => {
-    const section = `seg_${segId}`;
-    const locked = isFieldLocked(section, field);
-    // See renderLockableInput's comment — date fields trigger the
-    // save-and-lock check on change too, not only on blur.
-    const isDate = type === 'date';
-    const handleChange = locked ? undefined : (e) => {
-      updateSeguimiento(segId, field, e.target.value);
-      if (!isDate) return;
-      const currentValue = e.target.value;
-      const initialValue = activeEditingFieldRef.current.initialValue;
-      if (currentValue && currentValue !== '' && currentValue !== initialValue) {
-        setPendingFieldLock({ section, field, value: currentValue });
-        setShowConfirmModal(true);
-        activeEditingFieldRef.current = { section: null, field: null, initialValue: null };
-      }
-    };
-    return (
-      <CInputGroup size="sm">
-        <CFormInput
-          type={type}
-          size="sm"
-          value={value || ''}
-          placeholder={placeholder}
-          onChange={handleChange}
-          onFocus={locked ? undefined : () => handleFieldFocus(section, field, value)}
-          onBlur={locked ? undefined : (e) => handleFieldBlur(section, field, e.target.value)}
-          onKeyDown={locked ? undefined : (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }}
-          disabled={locked}
-          readOnly={locked}
-          style={locked ? { backgroundColor: '#e9ecef', color: '#6c757d', pointerEvents: 'none' } : {}}
-        />
-        {locked
-          ? renderLockBtn(section, field)
-          : value
-            ? <CInputGroupText style={{ backgroundColor: 'transparent', border: 'none' }}>
-                <CIcon icon={cilLockUnlocked} className="text-muted" style={{ opacity: 0.4 }} />
-              </CInputGroupText>
-            : null
-        }
-      </CInputGroup>
-    );
-  };
 
   // ── Seguimiento select (scoped by segId) ─────────────────────
-  const renderSegSelect = (segId, field, value, options) => {
-    const section = `seg_${segId}`;
-    const locked = isFieldLocked(section, field);
-    const handleChange = locked ? undefined : (e) => {
-      updateSeguimiento(segId, field, e.target.value);
-      const cv = e.target.value;
-      const init = activeEditingFieldRef.current.initialValue;
-      if (cv && cv !== '' && cv !== init) {
-        setPendingFieldLock({ section, field, value: cv });
-        setShowConfirmModal(true);
-        activeEditingFieldRef.current = { section: null, field: null, initialValue: null };
-      }
-    };
-    return (
-      <CInputGroup size="sm">
-        <CFormSelect
-          size="sm"
-          value={value || ''}
-          onChange={handleChange}
-          onFocus={locked ? undefined : () => handleFieldFocus(section, field, value)}
-          onBlur={locked ? undefined : (e) => handleFieldBlur(section, field, e.target.value)}
-          disabled={locked}
-          style={locked ? { backgroundColor: '#e9ecef', color: '#6c757d', pointerEvents: 'none' } : {}}
-        >
-          {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </CFormSelect>
-        {locked
-          ? renderLockBtn(section, field)
-          : value
-            ? <CInputGroupText style={{ backgroundColor: 'transparent', border: 'none' }}>
-                <CIcon icon={cilLockUnlocked} className="text-muted" style={{ opacity: 0.4 }} />
-              </CInputGroupText>
-            : null
-        }
-      </CInputGroup>
-    );
-  };
 
   // ── Cita Previa input (scoped by tabId + citaId) ─────────────
   const renderCitaInput = (tabId, citaId, field, value, type = 'text', placeholder = '') => {
@@ -2498,6 +2858,109 @@ const SortGes = () => {
   //   4. Resolución
   //   5. Incidencia (+ Si tratable / Posible descarte)
   //   6. Observaciones
+  // ── Briefing (Plática inicial) — Alta Gesca ─────────────────
+  // Status (first rule that applies):
+  //   Descartar → Descartada · Confirmar entrada → Entrada confirmada ·
+  //   Confirmar → Concluida · No Asistió → No asistió · date passed → Revisar ·
+  //   date after Reagendar → Reagendada · date → Programada · no date → Programar
+  const briefingStatus = computeBriefingStatus(briefing);
+
+  const renderBriefing = () => {
+    const b = briefing;
+    const cerrado = !!b.resultado;
+    const pill = { borderRadius: 999, fontWeight: 700, fontStyle: 'italic', color: '#fff', minWidth: 110 };
+    // done: the chosen (locked) option — keeps its full color
+    const btn = (texto, color, onClick, disabled, title, extraStyle, done = false) => (
+      <span title={title} style={{ display: 'inline-block' }}>
+        <CButton size="sm" color={color} disabled={disabled || briefingBusy} onClick={onClick}
+          className={done ? 'is-done' : undefined}
+          style={{ ...pill, ...extraStyle }}>
+          {texto}
+        </CButton>
+      </span>
+    );
+    const sinFecha = !b.fecha;
+    const motivoAsistencia = cerrado ? 'El briefing está cerrado'
+      : sinFecha ? 'Primero selecciona la fecha del briefing'
+      : b.asistencia ? 'La asistencia ya está registrada: usa "Reagendar" para cambiarla' : undefined;
+
+    return (
+      <div className="rounded mb-3 p-3" style={{ backgroundColor: '#ddeefa', border: '1px solid #b9d9f0' }}>
+        <div className="d-flex align-items-center gap-3 mb-3 flex-wrap">
+          <span style={{ color: '#7a72b0', fontSize: '1.2rem' }}>Briefing (Plática Inicial)</span>
+          <span className="fw-bold fst-italic" style={{ color: briefingStatus.hex, fontSize: '1.1rem' }}>{briefingStatus.label}</span>
+        </div>
+        <CRow className="g-3 align-items-start">
+          {/* Fecha + No Asistió · Reagendar · Confirmar */}
+          <CCol lg={5}>
+            <div className="d-flex align-items-center gap-3 mb-3 flex-wrap">
+              <CFormLabel className="mb-0" style={{ color: '#7a72b0', fontSize: '1.05rem' }}>Fecha Briefing</CFormLabel>
+              <CFormInput type="date" size="sm" style={{ maxWidth: 170, backgroundColor: b.fecha || cerrado ? '#f3f3f3' : undefined }}
+                value={b.fecha || ''}
+                readOnly={!!b.fecha || cerrado} disabled={cerrado || briefingBusy}
+                title={b.fecha ? 'Para cambiar la fecha usa "Reagendar"' : undefined}
+                aria-label="Fecha Briefing"
+                onChange={(e) => { if (!b.fecha && e.target.value) briefingAccion('fecha', { fecha: e.target.value }); }} />
+            </div>
+            <div className="d-flex gap-2 flex-wrap">
+              {btn(b.asistencia === 'no_asistio' ? 'No asistió ✓' : 'No Asistió', 'danger',
+                () => briefingAccion('no_asistio'), !!motivoAsistencia, motivoAsistencia || 'Registrar que no asistió al briefing',
+                undefined, b.asistencia === 'no_asistio')}
+              {btn('Reagendar', 'warning', () => briefingAccion('reagendar'), cerrado || sinFecha,
+                cerrado ? 'El briefing está cerrado' : sinFecha ? 'El briefing no tiene fecha que reagendar' : 'Borra la fecha para seleccionar una nueva')}
+              {btn(b.asistencia === 'concluida' ? 'Concluida ✓' : 'Confirmar', 'success',
+                () => briefingAccion('concluir'), !!motivoAsistencia, motivoAsistencia || 'Confirmar que el briefing se realizó',
+                undefined, b.asistencia === 'concluida')}
+            </div>
+          </CCol>
+
+          {/* Historial */}
+          <CCol lg={4}>
+            {b.historial.length === 0 ? (
+              <div className="text-muted small">Sin movimientos</div>
+            ) : (
+              <ul className="list-unstyled mb-0" style={{ fontSize: '0.9rem', lineHeight: 1.5 }}>
+                {b.historial.map((h, i) => (
+                  <li key={i}>{formatYmdShort(h.fecha)} - {h.evento}{h.usuario ? ` - ${h.usuario}` : ''}</li>
+                ))}
+              </ul>
+            )}
+          </CCol>
+
+          {/* Confirmar entrada · Descartar */}
+          <CCol lg={3} className="d-flex flex-column align-items-lg-end gap-2">
+            {btn('Confirmar entrada', 'success', () => setBriefingConfirm('confirmar_entrada'),
+              cerrado || b.asistencia !== 'concluida',
+              cerrado ? 'El briefing está cerrado' : b.asistencia !== 'concluida' ? 'Primero confirma que el briefing se realizó' : 'Confirmar la entrada de la candidata',
+              { minWidth: 170 })}
+            {btn('Descartar', 'danger', () => setBriefingConfirm('descartar'), cerrado,
+              cerrado ? 'El briefing está cerrado' : 'Descartar a la candidata en el briefing', { minWidth: 170 })}
+          </CCol>
+        </CRow>
+
+        {/* Confirm the two closing actions (they can't be undone) */}
+        <CModal className="sortges-page" visible={!!briefingConfirm} onClose={() => setBriefingConfirm(null)} alignment="center">
+          <CModalHeader>
+            <CModalTitle>{briefingConfirm === 'descartar' ? 'Descartar en el briefing' : 'Confirmar entrada'}</CModalTitle>
+          </CModalHeader>
+          <CModalBody>
+            {briefingConfirm === 'descartar'
+              ? 'La candidata quedará descartada en el briefing.'
+              : 'Se confirmará la entrada de la candidata.'}{' '}
+            Después ya no se podrá cambiar el briefing.
+          </CModalBody>
+          <CModalFooter>
+            <CButton color="secondary" variant="outline" onClick={() => setBriefingConfirm(null)}>Cancelar</CButton>
+            <CButton color={briefingConfirm === 'descartar' ? 'danger' : 'success'} className="text-white"
+              onClick={() => { const a = briefingConfirm; setBriefingConfirm(null); briefingAccion(a); }}>
+              {briefingConfirm === 'descartar' ? 'Descartar' : 'Confirmar entrada'}
+            </CButton>
+          </CModalFooter>
+        </CModal>
+      </div>
+    );
+  };
+
   // ── Iniciales → access to the next sub-tabs ─────────────────
   const inicialesAcceso = getInicialesAcceso(citasPorTab.iniciales || []);
   const renderInicialesAviso = () => (
@@ -2557,7 +3020,8 @@ const SortGes = () => {
     </CAlert>
   );
 
-  const renderCitaBlock = (tab, tipo) => {
+  // enAll: inside the "All" sub-tab — nothing when the block is empty, no "+" button
+  const renderCitaBlock = (tab, tipo, { enAll = false } = {}) => {
     let items = (citasPorTab[tab.id] || []).filter(c => (c.tipo || 'cita') === tipo);
     // Iniciales: only its 3 citas, always in catalog order; citas without one of
     // those motivos (e.g. created empty) are not shown and don't count
@@ -2567,6 +3031,15 @@ const SortGes = () => {
         .filter((c, i, all) => ordenInicial(c) >= 0 && all.findIndex(o => o.motivo === c.motivo) === i)   // one per motivo
         .sort((x, y) => ordenInicial(x) - ordenInicial(y));
     }
+    // Prepa/Transfer: the Transferencia registers have their own block
+    if (tab.id === 'prepa_transfer') items = items.filter(c => c.tipo_cita !== TIPO_CITA_TRANSFERENCIA);
+    // Pre Natal → Citas: ordered by week (SDG), following the programmed calendar
+    const esPrenatalCitas = tab.id === 'pre_natal' && tipo === 'cita';
+    if (esPrenatalCitas) {
+      items = [...items].sort((x, y) =>
+        (semanaOrden(x.semana_prenatal) ?? 999) - (semanaOrden(y.semana_prenatal) ?? 999) || x.id - y.id);
+    }
+    const ultimaSemana = esPrenatalCitas ? ultimaSemanaPrenatal(items.map(c => c.semana_prenatal)) : null;
     const tipoInfo = CITA_TIPOS[tipo];
     // A cita of this sub-tab reagendada NO_ACUDIO_LIMIT times blocks new entries here
     const subTabBloqueado = (citasPorTab[tab.id] || []).some(c => (c.no_acudio || []).length >= NO_ACUDIO_LIMIT);
@@ -2578,13 +3051,21 @@ const SortGes = () => {
     const maxCitas = tipo === 'cita' ? MAX_CITAS_POR_SUBTAB[tab.id] : undefined;
     const limiteAlcanzado = !!maxCitas && items.length >= maxCitas;
     const conTipoCita = tieneTipoCita(tab.id, tipo);
+    // Prepa/Transfer: each cita is a numbered "Preparación", shown in number order
+    const esPrepa = esPreparacion(tab.id, tipo);
+    if (esPrepa) {
+      items = [...items].sort((x, y) => (Number(x.numero_preparacion) || 999) - (Number(y.numero_preparacion) || 999) || x.id - y.id);
+    }
+    const siguienteNumeroPrepa = esPrepa
+      ? Math.max(0, ...items.map(c => Number(c.numero_preparacion) || 0)) + 1
+      : null;
     const tipoCitaOpts = [{ value: '', label: 'Seleccionar...' }, ...TIPOS_CITA_TRATAMIENTO_PREVIO];
     const incidencias = getIncidencias(tipo, tab.id);
     const incidenciaOpts = [
       { value: '', label: incidencias.length ? 'Seleccionar...' : 'Opciones por definir' },
       ...incidencias.map(i => ({ value: i.value, label: i.label })),
     ];
-    const resolucionOpts = [{ value: '', label: 'Seleccionar...' }, ...getResolucionOptions(tab.id)];
+    const resolucionOpts = [{ value: '', label: 'Seleccionar...' }, ...getResolucionOptions(tab.id, tipo)];
     const label = (text) => <CFormLabel className="fw-semibold small text-muted">{text}</CFormLabel>;
     // Laboratorios: the doctor is the one who requests the study
     const drLabel = tipo === 'laboratorio' ? 'Dr solicitante' : 'Dr tratante';
@@ -2592,6 +3073,9 @@ const SortGes = () => {
     // Row colors per block (design): Citas light blue, Laboratorios grey
     const rowBg = tipo === 'laboratorio' ? '#dcdcdc' : '#bfe3f2';
 
+    // "All" shows only the citas that need attention (STATUS_EN_ALL)
+    if (enAll) items = items.filter(c => STATUS_EN_ALL.includes(computeCitaStatus(c).key));
+    if (enAll && items.length === 0) return null;
     return (
       <div key={tipo} className="mb-2">
         <div className="d-flex justify-content-between align-items-center mb-2">
@@ -2600,8 +3084,17 @@ const SortGes = () => {
             {maxCitas && <span className="ms-2 small fw-normal text-muted">{items.length} / {maxCitas}</span>}
           </span>
           {/* Iniciales: its 3 citas always exist → no "+" */}
-          {!esIniciales && <CButton
-            onClick={() => addCita(tab.id, tipo)}
+          {!esIniciales && !enAll && <CButton
+            onClick={() => {
+              const preset = esPrepa ? { tipo_cita: TIPO_CITA_PREPARACION, numero_preparacion: siguienteNumeroPrepa }
+                // Pre Natal: suggests the next calendar week after the last registered one
+                : esPrenatalCitas && sugerirSemanaPrenatal(ultimaSemana) != null
+                  ? { semana_prenatal: sugerirSemanaPrenatal(ultimaSemana), motivo: MOTIVO_PRE_NATAL }
+                : {};
+              // Preparaciones: the first PREPAS_LIBRES are free; the 5th and later need an admin password
+              if (esPrepa && items.length >= PREPAS_LIBRES && sinPermisoPrepas) setPrepaPermiso({ tabId: tab.id, tipo, preset });
+              else addCita(tab.id, tipo, preset);
+            }}
             disabled={subTabBloqueado || limiteAlcanzado}
             style={{ backgroundColor: '#a14567', borderColor: '#a14567', color: '#fff', borderRadius: '50%', width: '28px', height: '28px', padding: 0 }}
             title={subTabBloqueado
@@ -2616,7 +3109,9 @@ const SortGes = () => {
 
         <div>
           {items.length === 0 && (
-            <p className="text-muted small mb-0 px-2">No hay {tipoInfo.label.toLowerCase()} registrados.</p>
+            <p className="text-muted small mb-0 px-2">
+              {tipo === 'cita' ? 'Sin cita previa' : `No hay ${tipoInfo.label.toLowerCase()} registrados.`}
+            </p>
           )}
 
           {items.map((cita) => {
@@ -2642,7 +3137,13 @@ const SortGes = () => {
                   title={abierta ? 'Contraer' : 'Expandir'}
                   style={{ backgroundColor: rowBg }}>
                   <div className="cita-row__cell">
-                    <span className="cita-row__value cita-row__motivo">{getCitaMotivoLabel(cita) || 'Sin motivo'}</span>
+                    <span className="cita-row__value cita-row__motivo">
+                      {esPrepa
+                        ? `Preparación ${cita.numero_preparacion || '?'}${cita.clinica ? ` · ${cita.clinica}` : ''}`
+                        : esPrenatalCitas
+                          ? prenatalTitulo(cita)
+                          : (getCitaMotivoLabel(cita) || 'Sin motivo')}
+                    </span>
                     {cita.motivo && !esIniciales && (
                       <CIcon icon={motivoLocked ? cilLockLocked : cilLockUnlocked} className="ms-2 flex-shrink-0"
                         style={{ color: '#222', opacity: motivoLocked ? 1 : 0.7 }} />
@@ -2657,10 +3158,13 @@ const SortGes = () => {
                     <span className="cita-row__label">{tipo === 'laboratorio' ? 'Dr. Solicitante' : 'Dr. Tratante'}</span>
                     <span className="cita-row__value">{cita.dr_tratante || ''}</span>
                   </div>
+                  {/* Preparaciones have no Resolución: show their Clínica instead */}
                   <div className="cita-row__cell">
-                    <span className="cita-row__label">Resolución</span>
+                    <span className="cita-row__label">{esPrepa ? 'Clínica' : 'Resolución'}</span>
                     <span className="cita-row__value">
-                      {resolucionOpts.find(o => o.value && o.value === cita.resolucion)?.label || '—'}
+                      {esPrepa
+                        ? (cita.clinica || '—')
+                        : (resolucionOpts.find(o => o.value && o.value === cita.resolucion)?.label || '—')}
                     </span>
                   </div>
                   <div className="cita-row__cell">
@@ -2670,7 +3174,8 @@ const SortGes = () => {
                     </span>
                   </div>
                   <div className="d-flex align-items-center gap-1 justify-content-end">
-                    {!esIniciales && (
+                    {/* No delete for the fixed Iniciales citas nor for Preparaciones */}
+                    {!esIniciales && !esPrepa && (
                       <CButton size="sm" color="danger" variant="ghost" className="py-0"
                         onClick={(e) => { e.stopPropagation(); deleteCita(tab.id, cita.id); }}
                         onKeyDown={(e) => e.stopPropagation()}
@@ -2686,6 +3191,39 @@ const SortGes = () => {
                 <div className="p-3 bg-white" style={{ border: `2px solid ${rowBg}`, borderTop: 'none' }}>
                   {/* 1. [Tipo de cita] · Motivo de la cita · Dr tratante (Citas) / Dr solicitante (Laboratorios) */}
                   <CRow>
+                    {esPrepa ? (
+                      <>
+                        {/* Prepa/Transfer: Tipo de cita (fixed) · No. de preparación · Dr tratante · Clínica */}
+                        <CCol md={3} className="mb-3">
+                          {label('Tipo de cita:')}
+                          <CFormInput size="sm" value="Preparación" readOnly aria-label="Tipo de cita" style={{ backgroundColor: '#e9ecef' }} />
+                        </CCol>
+                        <CCol md={2} className="mb-3">
+                          {label('No. de preparación:')}
+                          <CFormInput type="number" min="1" size="sm" value={cita.numero_preparacion || ''}
+                            aria-label="Número de preparación"
+                            onChange={(e) => cambiarNumeroPreparacion(tab.id, cita, e.target.value)} />
+                          {cita.numero_preparacion && items.some(o => o.id !== cita.id && String(o.numero_preparacion) === String(cita.numero_preparacion)) && (
+                            <div className="small mt-1" style={{ color: '#b35c00' }}>Otra preparación ya tiene este número</div>
+                          )}
+                        </CCol>
+                        <CCol md={4} className="mb-3">
+                          {label(`${drLabel}:`)}
+                          {renderDrTratante(tab.id, cita, drLabel)}
+                        </CCol>
+                        <CCol md={3} className="mb-3">
+                          {label('Clínica:')}
+                          {renderClinica(tab.id, cita)}
+                        </CCol>
+                        {/* Second line, below Tipo de cita: the IP this preparación is for */}
+                        <CCol md={5} className="mb-3">
+                          {label('IP asignado:')}
+                          <div className="d-flex align-items-center gap-2">{renderIpAsignado(tab.id, cita)}</div>
+                        </CCol>
+                      </>
+                    ) : esPrenatalCitas ? (
+                      renderPrenatalCampos(tab, cita, items)
+                    ) : (<>
                     {conTipoCita && (
                       <CCol md={4} className="mb-3">
                         {label('Tipo de cita:')}
@@ -2733,54 +3271,61 @@ const SortGes = () => {
                         </CInputGroup>
                       ) : renderDrTratante(tab.id, cita, drLabel)}
                     </CCol>
+                    </>)}
                   </CRow>
 
                   {/* 1b. Tipo de cita "Tratamiento previo":
                         Diagnóstico (+ lock) · Tratamiento
                         Inicio del tratamiento · Fin del tratamiento · Recordatorio
                       The lock ONLY blocks the Prepa/Transfer sub-tab (until every
-                      tratamiento previo is unlocked); these fields stay editable. */}
+                      tratamiento previo is unlocked).
+                      "Bloquear diagnóstico" (button under Diagnóstico) blocks Prepa/Transfer;
+                      every field stays editable. Setting Fin del tratamiento turns it off
+                      (treatment finished → Prepa/Transfer opens again). */}
                   {conTipoCita && cita.tipo_cita === 'tratamiento_previo' && (() => {
                     const tLocked = !!cita.tratamiento_bloqueado;
-                    // The lock can be turned on only with Resolución Apta / Con reservas,
-                    // Inicio and Fin del tratamiento, and a Fecha cita. (It can always be unlocked.)
+                    // The lock can be turned on only with Resolución Apta / Con reservas
+                    // and a Fecha cita. (It can always be unlocked.)
                     const faltaParaBloquear = [
                       !['apta', 'con_reservas'].includes(cita.resolucion) && 'Resolución Apta o Con reservas',
-                      !cita.inicio_tratamiento && 'Inicio del tratamiento',
-                      !cita.final && 'Fin del tratamiento',
                       !cita.fecha_cita && 'Fecha cita',
                     ].filter(Boolean);
                     const puedeBloquear = faltaParaBloquear.length === 0;
+                    // needsLock: disabled while the lock is off
+                    // All fields stay editable; "Bloquear diagnóstico" only blocks Prepa/Transfer
                     const txt = (field, placeholder) => (
                       <CFormInput size="sm" value={cita[field] || ''} placeholder={placeholder}
                         onChange={(e) => updateCita(tab.id, cita.id, field, e.target.value)} />
                     );
-                    const fecha = (field, aria) => (
+                    const fecha = (field, aria, onChange) => (
                       <CFormInput type="date" size="sm" value={cita[field] || ''} aria-label={aria}
-                        onChange={(e) => updateCita(tab.id, cita.id, field, e.target.value)} />
+                        onChange={onChange || ((e) => updateCita(tab.id, cita.id, field, e.target.value))} />
                     );
                     return (
                       <div className="rounded p-3 mb-3" style={{ backgroundColor: '#f5f9fc', border: '1px solid #d6e9f5' }}>
                         <CRow>
                           <CCol md={4} className="mb-3">
                             {label('Diagnóstico:')}
-                            <CInputGroup size="sm">
-                              {txt('diagnostico_texto', 'Diagnóstico')}
-                              <CButton
-                                color={tLocked ? 'danger' : 'secondary'} variant="outline"
-                                disabled={!tLocked && !puedeBloquear}
-                                onClick={() => updateCita(tab.id, cita.id, 'tratamiento_bloqueado', !tLocked)}
-                                title={tLocked
-                                  ? 'Prepa/Transfer bloqueado: no se puede abrir hasta desbloquear todos los tratamientos previos. Clic para desbloquear.'
-                                  : puedeBloquear
-                                    ? 'Bloquear Prepa/Transfer mientras este tratamiento esté activo'
-                                    : `Para bloquear falta: ${faltaParaBloquear.join(', ')}`}
-                                aria-label={tLocked ? 'Desbloquear tratamiento' : 'Bloquear tratamiento'}
-                                aria-pressed={tLocked}
-                              >
-                                <CIcon icon={tLocked ? cilLockLocked : cilLockUnlocked} />
-                              </CButton>
-                            </CInputGroup>
+                            {txt('diagnostico_texto', 'Diagnóstico')}
+                            {/* "Bloquear diagnóstico": while active, Prepa/Transfer can't be opened */}
+                            <div className="d-flex align-items-center gap-2 flex-wrap mt-2">
+                              <span title={tLocked
+                                ? 'Prepa/Transfer bloqueado hasta desbloquear todos los diagnósticos. Clic para desbloquear.'
+                                : puedeBloquear
+                                  ? 'Bloquea continuar a Prepa/Transfer'
+                                  : `Para bloquear falta: ${faltaParaBloquear.join(', ')}`}
+                                style={{ display: 'inline-block' }}>
+                                <CButton size="sm" color="danger"
+                                  className={tLocked ? 'is-done' : undefined}
+                                  disabled={!tLocked && !puedeBloquear}
+                                  aria-pressed={tLocked}
+                                  onClick={() => updateCita(tab.id, cita.id, 'tratamiento_bloqueado', !tLocked)}>
+                                  <CIcon icon={tLocked ? cilLockLocked : cilLockUnlocked} className="me-1" />
+                                  {tLocked ? 'Diagnóstico bloqueado' : 'Bloquear diagnóstico'}
+                                </CButton>
+                              </span>
+                              {tLocked && <span className="small text-danger">Prepa/Transfer bloqueado · clic para desbloquear</span>}
+                            </div>
                             {!tLocked && !puedeBloquear && (
                               <div className="small text-muted mt-1">Para bloquear falta: {faltaParaBloquear.join(', ')}</div>
                             )}
@@ -2797,7 +3342,16 @@ const SortGes = () => {
                           </CCol>
                           <CCol md={4} className="mb-3 mb-md-0">
                             {label('Fin del tratamiento:')}
-                            {fecha('final', 'Fin del tratamiento')}
+                            {/* Setting the end date finishes the treatment → lock off */}
+                            {fecha('final', 'Fin del tratamiento', (e) => {
+                              const v = e.target.value;
+                              if (v) {
+                                updateCitaFields(tab.id, cita.id, { final: v, tratamiento_bloqueado: false });
+                                showNotification('success', 'Fin del tratamiento definido: candado desactivado, Prepa/Transfer disponible');
+                              } else {
+                                updateCita(tab.id, cita.id, 'final', '');
+                              }
+                            })}
                           </CCol>
                           <CCol md={4}>
                             {label('Recordatorio:')}
@@ -2808,6 +3362,8 @@ const SortGes = () => {
                     );
                   })()}
 
+                  {/* Pre Natal → Citas: its own body (renderPrenatalCuerpo) instead of sections 2-6 */}
+                  {esPrenatalCitas ? renderPrenatalCuerpo(tab, cita) : (<>
                   {/* 2. Fecha cita · Status (automatic) · Historial de reagendas */}
                   <CRow>
                     <CCol md={4} className="mb-3">
@@ -2820,7 +3376,7 @@ const SortGes = () => {
                     </CCol>
                     <CCol md={4} className="mb-3">
                       {label('Status:')}
-                      <div><CBadge color={status.color} className="px-3 py-2">{status.label}</CBadge></div>
+                      <div className="fw-bold fst-italic" style={{ color: status.hex, fontSize: '1.05rem' }}>{status.label}</div>
                     </CCol>
                     <CCol md={4} className="mb-3">
                       {label('Historial de reagendas:')}
@@ -2876,7 +3432,7 @@ const SortGes = () => {
                         {renderAsistenciaBtn(tab.id, cita, ASISTENCIA.asistio)}
                         {isCitaConfirmada(cita) ? (
                           <span title='Bloqueado: para cambiarlo usa "Reagendar"' style={{ display: 'inline-block' }}>
-                            <CButton size="sm" color="success" className="text-white" disabled style={{ opacity: 1, pointerEvents: 'none' }}>
+                            <CButton size="sm" color="success" className="text-white is-done" disabled style={{ pointerEvents: 'none' }}>
                               <CIcon icon={cilLockLocked} className="me-1" />
                               Cita confirmada por WhatsApp
                             </CButton>
@@ -2906,6 +3462,8 @@ const SortGes = () => {
                     </div>
                   )}
 
+                  {/* 4-6. Resolución, Incidencia, Observaciones — not used in Preparaciones */}
+                  {!esPrepa && (<>
                   {/* 4. Resolución */}
                   <CRow>
                     <CCol md={6} className="mb-3">
@@ -2938,6 +3496,12 @@ const SortGes = () => {
                       />
                     </CCol>
                   </CRow>
+                  </>)}
+
+                  </>)}
+
+                  {/* 7. Prepa/Transfer: Citas de control + Transferencia of this preparación */}
+                  {esPrepa && renderPreparacionControles(tab.id, cita)}
                 </div>
                 )}
               </div>
@@ -2948,12 +3512,364 @@ const SortGes = () => {
     );
   };
 
+  // ── Cita Previa → "All": every cita of every section ────────
+  // Only the citas with status Confirmada, Programada, Revisar, Posible descarte or
+  // Alerta incidencia (STATUS_EN_ALL), grouped by section, with the same collapsible
+  // rows as each section (collapsed until clicked). No "+" here.
+  const renderTodasCitas = () => {
+    const secciones = CITA_PREVIA_TABS.map(tab => {
+      const bloques = [
+        renderCitaBlock(tab, 'cita', { enAll: true }),
+        // Transferencias have no cita status (their state is the pruebas) → not listed here
+        tab.id === 'prepa_transfer' || SIN_LABORATORIOS.includes(tab.id) ? null : renderCitaBlock(tab, 'laboratorio', { enAll: true }),
+      ].filter(Boolean);
+      return bloques.length ? (
+        <div key={tab.id} className="mb-4">
+          <div className="fw-bold mb-2 pb-1" style={{ color: '#a14567', fontSize: '1.15rem', borderBottom: '2px solid #a14567' }}>
+            {tab.label}
+          </div>
+          {bloques}
+        </div>
+      ) : null;
+    }).filter(Boolean);
+    return secciones.length ? secciones : (
+      <p className="text-muted small mb-0 px-2">
+        No hay citas Confirmadas, Programadas, por Revisar, en Posible descarte ni con Alerta de incidencia.
+      </p>
+    );
+  };
+
+  // ── Pre Natal → Citas ────────────────────────────────────────
+  // Tipo de cita: a calendar week (cita.sdg) → Motivo "Pre Natal"; or "Abrir Cita
+  // Previa" (tipo_cita) → Motivo Especialidad Médica / Análisis Clínicos, with its
+  // Especialidad list, Incidencia previa and the treatment fields.
+  // Events of a cita (right column of Pre Natal citas): the backend fills the user when missing
+  const conEvento = (cita, evento) => [
+    ...(cita.historial || []), { fecha: todayYmd(), evento, usuario: usuarioActual?.username || '' },
+  ];
+  const prenatalTitulo = (cita) => {
+    if (cita.semana_prenatal) return semanaLabel(cita.semana_prenatal);
+    if (cita.tipo_cita === TIPO_CITA_ABRIR_PREVIA) {
+      const motivo = MOTIVOS_ABRIR_PREVIA.find(m => m.value === cita.motivo)?.label;
+      const esp = cita.especialidad === ESPECIALIDAD_OTRO ? cita.motivo_otro : getEspecialidadLabel(cita.motivo, cita.especialidad);
+      return ['Cita Previa', motivo, esp].filter(Boolean).join(' · ');
+    }
+    return 'Sin tipo de cita';
+  };
+  const prenatalLbl = (text, color = '#7a72b0') => (
+    <CFormLabel className="fw-semibold small mb-1" style={{ color }}>{text}</CFormLabel>
+  );
+  const ROJO_PN = '#d64545';
+
+  // Top: Tipo de Cita · Motivo de Cita · Dr. Tratante (+ Especialidad / Incidencia previa)
+  const renderPrenatalCampos = (tab, cita, items) => {
+    const lbl = prenatalLbl;
+    const actual = cita.semana_prenatal || '';
+    const abrir = !actual && cita.tipo_cita === TIPO_CITA_ABRIR_PREVIA;
+    // Selectable: off-calendar weeks after the latest value registered before this one, then the next calendar entry
+    const otras = items.filter(c => c.id !== cita.id && c.semana_prenatal).map(c => c.semana_prenatal);
+    const ordActual = semanaOrden(actual);
+    const anterior = ultimaSemanaPrenatal(ordActual != null ? otras.filter(v => semanaOrden(v) <= ordActual) : otras);
+    const permitidas = semanasPermitidas(anterior);
+    const registradas = new Set(otras);
+    const valores = [...new Set([
+      ...CALENDARIO_PRENATAL.map(e => e.key), ...permitidas, ...registradas, ...(actual ? [actual] : []),
+    ])].sort((x, y) => semanaOrden(x) - semanaOrden(y));
+    const ordMin = permitidas.length ? semanaOrden(permitidas[0]) : Infinity;
+    const opcionSemana = (v) => {
+      const disponible = permitidas.includes(v) || v === actual;
+      const estado = v === actual ? '' : registradas.has(v) ? ' — ✓ registrada'
+        : disponible ? ' — disponible' : semanaOrden(v) < ordMin ? ' — pasada' : ' — pendiente';
+      return (
+        <option key={v} value={v} disabled={!disponible}
+          style={disponible ? { fontWeight: 600 } : { color: registradas.has(v) ? '#2e7d32' : '#9e9e9e' }}>
+          {semanaLabel(v)}{estado}
+        </option>
+      );
+    };
+    const cambiarTipo = (v) => {
+      if (v === 'abrir') updateCitaFields(tab.id, cita.id, { tipo_cita: TIPO_CITA_ABRIR_PREVIA, semana_prenatal: '', motivo: '', especialidad: '', motivo_otro: '' });
+      else if (v) updateCitaFields(tab.id, cita.id, { semana_prenatal: v, tipo_cita: '', motivo: MOTIVO_PRE_NATAL, especialidad: '', motivo_otro: '' });
+      else updateCitaFields(tab.id, cita.id, { semana_prenatal: '', tipo_cita: '', motivo: '', especialidad: '', motivo_otro: '' });
+    };
+    const especialidades = ESPECIALIDADES[cita.motivo] || null;
+
+    return (
+      <>
+        {/* One row: Tipo de Cita · Motivo de Cita · Especialidad · Dr. Tratante */}
+        <CCol md={3} className="mb-3">
+          {lbl('Tipo de Cita')}
+          <CFormSelect size="sm" aria-label="Tipo de cita" value={actual || (abrir ? 'abrir' : '')}
+            onChange={(e) => cambiarTipo(e.target.value)}>
+            <option value="">Seleccionar...</option>
+            <option value="abrir" style={{ fontWeight: 600 }}>Abrir Cita Previa</option>
+            {valores.map(opcionSemana)}
+          </CFormSelect>
+        </CCol>
+        <CCol md={3} className="mb-3">
+          {lbl('Motivo de Cita')}
+          {actual ? (
+            <CFormInput size="sm" value="Pre Natal" readOnly aria-label="Motivo de cita" style={{ backgroundColor: '#e9ecef' }} />
+          ) : (
+            <CFormSelect size="sm" aria-label="Motivo de cita" value={abrir ? (cita.motivo || '') : ''} disabled={!abrir}
+              title={!abrir ? 'Primero selecciona el Tipo de cita' : undefined}
+              onChange={(e) => updateCitaFields(tab.id, cita.id, { motivo: e.target.value, especialidad: '', motivo_otro: '' })}>
+              <option value="">Seleccionar...</option>
+              {MOTIVOS_ABRIR_PREVIA.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </CFormSelect>
+          )}
+        </CCol>
+        <CCol md={3} className="mb-3">
+          {lbl('Especialidad', '#a14567')}
+          {/* Enabled with Especialidad Médica / Análisis Clínicos; not used for the calendar weeks (Pre Natal) */}
+          <CFormSelect size="sm" aria-label="Especialidad" value={abrir ? (cita.especialidad || '') : ''}
+            disabled={!abrir || !especialidades}
+            title={actual ? 'No aplica para citas Pre Natal' : !especialidades ? 'Primero selecciona el Motivo de cita' : undefined}
+            onChange={(e) => updateCitaFields(tab.id, cita.id, { especialidad: e.target.value, motivo_otro: '' })}>
+            <option value="">{actual ? 'No aplica' : 'Seleccionar...'}</option>
+            {(abrir ? especialidades || [] : []).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </CFormSelect>
+          {abrir && cita.especialidad === ESPECIALIDAD_OTRO && (
+            <CFormInput size="sm" className="mt-2" placeholder="Especificar especialidad"
+              value={cita.motivo_otro || ''} aria-label="Otra especialidad"
+              onChange={(e) => updateCita(tab.id, cita.id, 'motivo_otro', e.target.value)} />
+          )}
+        </CCol>
+        <CCol md={3} className="mb-3">
+          {lbl('Dr. Tratante')}
+          {renderDrTratante(tab.id, cita, 'Dr. Tratante')}
+        </CCol>
+
+        {/* Especialidad Médica / Análisis Clínicos: Incidencia previa (below Motivo · Especialidad · Dr.) */}
+        {abrir && especialidades && (
+          <CCol md={{ span: 9, offset: 3 }} className="mb-3">
+            {lbl('Incidencia Previa', ROJO_PN)}
+            <CFormTextarea rows={4} size="sm" value={cita.incidencia_previa || ''} placeholder="Incidencia previa"
+              onChange={(e) => updateCita(tab.id, cita.id, 'incidencia_previa', e.target.value)} />
+          </CCol>
+        )}
+      </>
+    );
+  };
+
+  // Nota Médica / Reporte Cita PDFs — the file icon uploads (Cloudinary, signed raw upload; opened through the backend)
+  const CITA_DOCS = [
+    { key: 'nota_medica',  field: 'nota_medica_url',  label: 'Nota Médica' },
+    { key: 'reporte_cita', field: 'reporte_cita_url', label: 'Reporte Cita' },
+  ];
+  const [citaDocUploading, setCitaDocUploading] = useState({});   // { `${citaId}_${key}`: progress }
+  const uploadCitaDoc = async (tabId, cita, doc, file) => {
+    if (!checkPdf(file)) return;
+    const k = `${cita.id}_${doc.key}`;
+    try {
+      setCitaDocUploading(prev => ({ ...prev, [k]: 0 }));
+      const sigRes = await api.get('/api/upload/cita-doc-signature', {
+        params: { citaId: cita.id, doc: doc.key }, withCredentials: true,
+      });
+      const { timestamp, signature, publicId, assetFolder, cloudName, apiKey } = sigRes.data;
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('api_key', apiKey);
+      fd.append('timestamp', timestamp);
+      fd.append('signature', signature);
+      fd.append('public_id', publicId);
+      fd.append('asset_folder', assetFolder);
+      fd.append('overwrite', 'true');
+      const secureUrl = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', `https://api.cloudinary.com/v1_1/${cloudName}/raw/upload`);
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) setCitaDocUploading(prev => ({ ...prev, [k]: Math.round(e.loaded * 100 / e.total) }));
+        };
+        xhr.onload = () => (xhr.status === 200 ? resolve(JSON.parse(xhr.responseText).secure_url) : reject(new Error('Upload failed')));
+        xhr.onerror = () => reject(new Error('Upload failed'));
+        xhr.send(fd);
+      });
+      updateCitaFields(tabId, cita.id, { [doc.field]: secureUrl, historial: conEvento(cita, `${doc.label} subida`) });
+      showNotification('success', `PDF "${file.name}" subido`);
+    } catch (err) {
+      console.error('Error uploading cita PDF:', err);
+      showNotification('danger', err.response?.status === 404 && !err.response?.data?.message
+        ? 'El servidor todavía no tiene esta subida: hay que reiniciar el backend'
+        : err.response?.data?.message || 'Error al subir el PDF');
+    } finally {
+      setCitaDocUploading(prev => { const n = { ...prev }; delete n[k]; return n; });
+    }
+  };
+  const verCitaDoc = async (cita, doc) => {
+    const title = `${doc.label} — ${prenatalTitulo(cita)}`;
+    setPdfPreview({ title, loading: true, url: null, error: '' });
+    try {
+      const res = await api.get('/api/upload/cita-doc-stream', {
+        params: { citaId: cita.id, doc: doc.key }, responseType: 'blob', withCredentials: true,
+      });
+      setPdfPreview({ title, loading: false, url: URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' })), error: '' });
+    } catch (err) {
+      setPdfPreview({ title, loading: false, url: null, error: err.response ? `No se pudo abrir el PDF (error ${err.response.status})` : 'No se pudo conectar con el servidor' });
+    }
+  };
+
+  // Body (first image): Fecha de Cita + [Confirmar WhatsApp] [Reagendar] [Concluir Cita] ·
+  // Entrega de Reporte · Resolución · Nota Médica / Reporte Cita · Observaciones | history.
+  // Then, for "Abrir Cita Previa" only, the treatment (second image).
+  const renderPrenatalCuerpo = (tab, cita) => {
+    const lbl = prenatalLbl;
+    const history = cita.no_acudio || [];
+    const bloqueada = history.length >= NO_ACUDIO_LIMIT;
+    const confirmada = isCitaConfirmada(cita);
+    const concluida = cita.asistencia === ASISTENCIA.asistio;
+    const sinFecha = !cita.fecha_cita;
+    const abrir = !cita.semana_prenatal && cita.tipo_cita === TIPO_CITA_ABRIR_PREVIA && !!ESPECIALIDADES[cita.motivo];
+    const resol = RESOLUCION_OPTIONS_PRENATAL.find(o => o.value === cita.resolucion);
+    const setFecha = (v) => {
+      updateCitaFields(tab.id, cita.id, {
+        fecha_cita: v, ...(v ? { historial: conEvento(cita, `Cita agendada para ${formatYmdShort(v)}`) } : {}),
+      });
+      if (v) generarSeguimientosPsico(cita.semana_prenatal);   // Programada → its Seguimiento psicológico citas
+    };
+    return (
+      <>
+        <CRow>
+          <CCol lg={8}>
+            {/* Fecha de Cita + buttons */}
+            <div className="d-flex align-items-center gap-2 flex-wrap mb-3">
+              <span style={{ minWidth: 150 }}>{lbl('Fecha de Cita')}</span>
+              <CFormInput type="date" size="sm" value={cita.fecha_cita || ''} aria-label="Fecha de cita"
+                style={{ maxWidth: 160, backgroundColor: cita.fecha_cita ? '#f3f3f3' : undefined }}
+                readOnly={!!cita.fecha_cita} disabled={bloqueada}
+                title={cita.fecha_cita ? 'Para cambiar la fecha usa "Reagendar"' : undefined}
+                onChange={(e) => { if (!cita.fecha_cita && e.target.value) setFecha(e.target.value); }} />
+              {pillBtn('Confirmar WhatsApp', PREPA_COLORS.whatsapp, {
+                onClick: () => updateCitaFields(tab.id, cita.id, { status: CITA_CONFIRMADA, historial: conEvento(cita, 'Confirmada por WhatsApp') }),
+                disabled: sinFecha || confirmada || bloqueada, done: confirmada,
+                title: confirmada ? 'Bloqueado: para cambiarlo usa "Reagendar"' : sinFecha ? 'Primero selecciona la fecha' : undefined,
+              })}
+              {pillBtn(`Reagendar${history.length ? ` (${history.length})` : ''}`, PREPA_COLORS.reagendar, {
+                onClick: () => handleNoAcudioClick(tab.id, cita), disabled: sinFecha || bloqueada,
+                title: bloqueada ? `Reagendada ${NO_ACUDIO_LIMIT} veces: solo se puede solicitar el descarte`
+                  : sinFecha ? 'No hay fecha que reagendar' : 'Borra la fecha para seleccionar una nueva',
+              })}
+              {pillBtn('Concluir Cita', '#2b3a8c', {
+                onClick: () => updateCitaFields(tab.id, cita.id, { asistencia: ASISTENCIA.asistio, historial: conEvento(cita, 'Cita concluida') }),
+                disabled: sinFecha || concluida || !cita.resolucion || bloqueada, done: concluida,
+                title: concluida ? 'Bloqueado: para cambiarlo usa "Reagendar"' : sinFecha ? 'Primero selecciona la fecha'
+                  : !cita.resolucion ? 'Primero selecciona la Resolución' : undefined,
+              })}
+            </div>
+            {bloqueada && (
+              <div className="d-flex align-items-center gap-2 flex-wrap p-2 rounded mb-3"
+                style={{ background: '#fdecea', border: '1px solid #f5c2c7' }} role="alert">
+                <CIcon icon={cilLockLocked} className="text-danger" />
+                <span className="small text-danger fw-semibold">Reagendada {history.length} veces: solo se puede solicitar el descarte</span>
+                <CButton size="sm" color="danger" onClick={requestIndicarDescarte}>Solicitar descarte</CButton>
+              </div>
+            )}
+            {/* Entrega de Reporte · Resolución */}
+            <div className="d-flex align-items-center gap-2 flex-wrap mb-3">
+              <span style={{ minWidth: 150 }}>{lbl('Entrega de Reporte:')}</span>
+              <CFormInput type="date" size="sm" value={cita.entrega_resultados || ''} aria-label="Entrega de reporte" style={{ maxWidth: 160 }}
+                onChange={(e) => updateCita(tab.id, cita.id, 'entrega_resultados', e.target.value)} />
+              <span className="ms-lg-3">{lbl('Resolución :')}</span>
+              <CFormSelect size="sm" aria-label="Resolución" value={cita.resolucion || ''} style={{ maxWidth: 230, color: resol?.alerta ? ROJO_PN : undefined }}
+                onChange={(e) => updateCitaFields(tab.id, cita.id, {
+                  resolucion: e.target.value,
+                  ...(e.target.value ? { historial: conEvento(cita, `Resolución: ${RESOLUCION_OPTIONS_PRENATAL.find(o => o.value === e.target.value)?.label}`) } : {}),
+                })}>
+                <option value="">Seleccionar...</option>
+                {RESOLUCION_OPTIONS_PRENATAL.map(o => (
+                  <option key={o.value} value={o.value} style={{ color: o.alerta ? ROJO_PN : '#222' }}>{o.label}</option>
+                ))}
+              </CFormSelect>
+            </div>
+          </CCol>
+          {/* Nota Médica / Reporte Cita: icon uploads (red once uploaded), "Ver" opens it */}
+          <CCol lg={4} className="mb-3">
+            {CITA_DOCS.map(doc => {
+              const url = cita[doc.field];
+              const k = `${cita.id}_${doc.key}`;
+              const subiendo = citaDocUploading[k] !== undefined;
+              return (
+                <div key={doc.key} className="d-flex align-items-center gap-2 mb-2">
+                  <span style={{ minWidth: 110 }}>{lbl(doc.label)}</span>
+                  <label className="mb-0 p-1" style={{ cursor: subiendo ? 'wait' : 'pointer', color: url ? '#d32f2f' : '#222' }}
+                    title={subiendo ? `Subiendo… ${citaDocUploading[k]}%` : url ? `Reemplazar ${doc.label}` : `Subir ${doc.label}`}>
+                    <CIcon icon={cilFile} size="xl" />
+                    <input type="file" accept="application/pdf" hidden disabled={subiendo}
+                      onChange={(e) => { const f = e.target.files[0]; e.target.value = ''; uploadCitaDoc(tab.id, cita, doc, f); }} />
+                  </label>
+                  {/* Pre Natal (calendar week) only: cloud icon, action still to be defined */}
+                  {cita.semana_prenatal && (
+                    <span className="p-1" title="Próximamente" aria-hidden="true" style={{ color: '#bbb', cursor: 'not-allowed' }}>
+                      <CIcon icon={cilCloudUpload} size="xl" />
+                    </span>
+                  )}
+                  {url && (
+                    <CButton size="sm" color="link" className="p-0 small" onClick={() => verCitaDoc(cita, doc)}
+                      style={{ '--link-hover-color': '#9a1b1b' }}>Ver</CButton>
+                  )}
+                  {subiendo && <span className="small text-muted">{citaDocUploading[k]}%</span>}
+                </div>
+              );
+            })}
+          </CCol>
+        </CRow>
+
+        {/* Observaciones | history */}
+        <CRow className="mb-3">
+          <CCol md={7}>
+            {lbl('Observaciones:')}
+            <CFormTextarea rows={4} size="sm" value={cita.observaciones || ''} placeholder="Observaciones"
+              onChange={(e) => updateCita(tab.id, cita.id, 'observaciones', e.target.value)} />
+          </CCol>
+          <CCol md={5} style={{ borderLeft: '1px solid #8fa3d1' }}>
+            {(cita.historial || []).length === 0 ? (
+              <div className="small text-muted mt-4">Sin movimientos</div>
+            ) : (
+              <ul className="list-unstyled small mb-0 mt-2 text-end">
+                {cita.historial.map((h, i) => (
+                  <li key={i} className="mb-1">
+                    {formatYmdShort(h.fecha)} - {h.evento}{h.usuario ? ` - ${h.usuario}` : ''}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CCol>
+        </CRow>
+
+        {/* Especialidad Médica / Análisis Clínicos only: treatment (second image) */}
+        {abrir && (
+          <div className="pt-2" style={{ borderTop: '1px solid #eee' }}>
+            <div className="d-flex align-items-center gap-2 mb-2">
+              <span style={{ minWidth: 190 }}>{lbl('Tratamiento', ROJO_PN)}</span>
+              <CFormInput size="sm" value={cita.tratamiento || ''} placeholder="Tratamiento"
+                onChange={(e) => updateCita(tab.id, cita.id, 'tratamiento', e.target.value)} />
+            </div>
+            <div className="d-flex align-items-center gap-2 flex-wrap mb-2">
+              <span style={{ minWidth: 190 }}>{lbl('Inicio del Tratamiento', ROJO_PN)}</span>
+              <CFormInput type="date" size="sm" value={cita.inicio_tratamiento || ''} aria-label="Inicio del tratamiento" style={{ maxWidth: 160 }}
+                onChange={(e) => updateCita(tab.id, cita.id, 'inicio_tratamiento', e.target.value)} />
+              <span className="ms-lg-3">{lbl('Final del Tratamiento', ROJO_PN)}</span>
+              <CFormInput type="date" size="sm" value={cita.final || ''} aria-label="Final del tratamiento" style={{ maxWidth: 160 }}
+                onChange={(e) => updateCita(tab.id, cita.id, 'final', e.target.value)} />
+            </div>
+            <div className="d-flex align-items-center gap-2 flex-wrap mb-2">
+              <span style={{ minWidth: 190 }}>{lbl('Recordatorio', ROJO_PN)}</span>
+              <CFormInput size="sm" value={cita.recordatorio || ''} placeholder="Recordatorio" style={{ maxWidth: 260 }}
+                onChange={(e) => updateCita(tab.id, cita.id, 'recordatorio', e.target.value)} />
+            </div>
+          </div>
+        )}
+      </>
+    );
+  };
+
   // ── "No Asistió" / "Realizar" (attendance) ──────────────────
   // Needs a Fecha cita. Once one is pressed both lock (the chosen one shown
   // filled); "Reagendar" clears it and keeps it in the history.
   // "Realizar" also needs Resolución and Incidencia (Incidencia only where the
   // sub-tab has incidencia options). Returns the missing field names.
-  const faltaParaRealizar = (tabId, cita) => [
+  // Preparaciones have neither field, so nothing is required there.
+  const faltaParaRealizar = (tabId, cita) => esPreparacion(tabId, cita.tipo || 'cita') ? [] : [
     !cita.resolucion && 'Resolución',
     !cita.incidencia && getIncidencias(cita.tipo || 'cita', tabId).length > 0 && 'Incidencia',
   ].filter(Boolean);
@@ -2968,8 +3884,8 @@ const SortGes = () => {
       return (
         <span title='Bloqueado: para cambiarlo usa "Reagendar"' style={{ display: 'inline-block' }}>
           <CButton size="sm" color={color} variant={elegido ? undefined : 'outline'} disabled
-            className={elegido ? 'text-white' : undefined}
-            style={elegido ? { opacity: 1, pointerEvents: 'none' } : { pointerEvents: 'none' }}>
+            className={elegido ? 'text-white is-done' : undefined}
+            style={{ pointerEvents: 'none' }}>
             {elegido && <CIcon icon={cilLockLocked} className="me-1" />}
             {elegido ? (esAsistio ? 'Realizada' : 'No asistió') : texto}
           </CButton>
@@ -3025,6 +3941,507 @@ const SortGes = () => {
             : null
         }
       </CInputGroup>
+    );
+  };
+
+  // ── Prepa/Transfer → Clínica: list + "Otro (Especificar)" (free text) ──
+  // Saved as the clinic's name in `clinica`; a name not in the list shows as Otro + its text box.
+  const renderClinica = (tabId, cita) => {
+    const value = cita.clinica || '';
+    const enLista = CLINICAS_PREPA.includes(value);
+    const otro = !enLista && (value !== '' || !!clinicaOtro[cita.id]);
+    return (
+      <>
+        <CFormSelect size="sm" aria-label="Clínica"
+          value={enLista ? value : otro ? DR_OTRO : ''}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === DR_OTRO) {
+              setClinicaOtro(prev => ({ ...prev, [cita.id]: true }));
+              if (enLista) updateCita(tabId, cita.id, 'clinica', '');
+              return;
+            }
+            setClinicaOtro(prev => ({ ...prev, [cita.id]: false }));
+            updateCita(tabId, cita.id, 'clinica', v);
+          }}>
+          <option value="">Seleccionar...</option>
+          {CLINICAS_PREPA.map(c => <option key={c} value={c}>{c}</option>)}
+          <option value={DR_OTRO}>Otro (Especificar)</option>
+        </CFormSelect>
+        {otro && (
+          <CFormInput size="sm" className="mt-1" placeholder="Especifica la clínica" value={value}
+            onChange={(e) => updateCita(tabId, cita.id, 'clinica', e.target.value)} />
+        )}
+      </>
+    );
+  };
+
+  // ── Prepa/Transfer → Citas de control (up to 10) + Transferencia ──
+  // Layout (design): "Abrir Cita de Control (+)", one row per cita de control
+  //   Cita de Control N · Obs · Fecha · [Confirmar WhatsApp] [Reagendar] [Completada] · status
+  // then the Transferencia:
+  //   Transferencia · Fecha · [Confirmar WhatsApp] / [Reagendar] [Confirmar Transfer] [Anular Transfer]
+  // Each date is set once; "Reagendar" clears it (and the WhatsApp / Completada state) for a new one.
+  const PREPA_COLORS = { whatsapp: '#1e9e6a', reagendar: '#f08c3a', completada: '#2b3a8c', label: '#1f2f5c', sep: '#a14567' };
+  const pillBtn = (texto, color, { onClick, disabled, done, title, solid } = {}) => (
+    <span title={title} style={{ display: 'inline-block' }}>
+      <CButton size="sm" disabled={disabled} onClick={onClick}
+        className={`prepa-pill${done ? ' is-done' : ''}${solid ? ' is-solid' : ''}`}
+        style={{
+          '--pill-color': color,
+          borderRadius: 999, fontWeight: 700, fontSize: '0.75rem', padding: '0.15rem 0.6rem',
+          border: `1.5px solid ${color}`,
+          backgroundColor: done || solid ? color : '#fff', color: done || solid ? '#fff' : color,
+          ...(done ? { pointerEvents: 'none' } : {}),
+        }}>
+        {done && <CIcon icon={cilLockLocked} size="sm" className="me-1" />}
+        {texto}
+      </CButton>
+    </span>
+  );
+
+  // ── Prepa/Transfer → Transferencias block ───────────────────
+  // One register per confirmed transfer ("Confirmar Transfer" of a preparación), up to 7.
+  // Header: Transferencia N · Fecha · Dr · Clínica · status. Body: Fecha (from the
+  // preparación), Dr tratante, Clínica and the 5 pruebas, each row:
+  //   label · Fecha · [Confirmar WhatsApp] [Reagendar] [Completada] · RESULTADO [a] [b]
+  //   · [Enviar a ACO] [Finalizar sin ACO] [Enviar Descarte] · PDF (ver / subir)
+  const renderTransferenciasBlock = (tab, { enAll = false } = {}) => {
+    const transfers = (citasPorTab[tab.id] || [])
+      .filter(c => c.tipo_cita === TIPO_CITA_TRANSFERENCIA)
+      .sort((x, y) => (Number(numeroTransferencia(tab.id, x)) || 999) - (Number(numeroTransferencia(tab.id, y)) || 999) || x.id - y.id);
+    if (enAll && transfers.length === 0) return null;
+    const rowBg = '#e3dcf3';
+    const transferLbl = { color: '#7a72b0', fontWeight: 700 };
+    return (
+      <div key="transferencias" className="mb-2">
+        <div className="d-flex align-items-center mb-2">
+          <span className="fw-bold" style={{ color: '#a14567', fontSize: '1.05rem' }}>
+            Transferencias
+            <span className="ms-2 small fw-normal text-muted">{transfers.length} / {MAX_CITAS_POR_SUBTAB.prepa_transfer}</span>
+          </span>
+        </div>
+        {transfers.length === 0 && (
+          <p className="text-muted small mb-0 px-2">Se abren al pulsar "Confirmar Transfer" en una preparación.</p>
+        )}
+        {transfers.map(cita => {
+          const abierta = !!citasAbiertas[cita.id];
+          const pruebas = parsePruebas(cita.pruebas);
+          const st = computeTransferRegistroStatus(pruebas);
+          // Last prueba with a result, and that result (Positivo, Negativo, Confirma, Ausente…)
+          const ultimaPrueba = [...PRUEBAS_TRANSFER].reverse().find(pr => pruebas[pr.key]?.resultado);
+          const ultimoResultado = ultimaPrueba && ultimaPrueba.resultados.find(r => r.value === pruebas[ultimaPrueba.key].resultado);
+          const accionHecha = PRUEBAS_TRANSFER.some(pr => pruebas[pr.key]?.accion);
+          return (
+            <div key={cita.id} className="mb-1">
+              <div className="cita-row" role="button" tabIndex={0} aria-expanded={abierta}
+                onClick={() => toggleCita(cita.id)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleCita(cita.id); } }}
+                title={abierta ? 'Contraer' : 'Expandir'} style={{ backgroundColor: rowBg }}>
+                <div className="cita-row__cell">
+                  <span className="cita-row__value cita-row__motivo">Transferencia {numeroTransferencia(tab.id, cita)}</span>
+                </div>
+                <div className="cita-row__cell">
+                  <span className="cita-row__label">Fecha</span>
+                  <span className="cita-row__value">{cita.fecha_cita ? formatYmdShort(cita.fecha_cita) : '—'}</span>
+                </div>
+                <div className="cita-row__cell">
+                  <span className="cita-row__label">Dr. Tratante</span>
+                  <span className="cita-row__value">{cita.dr_tratante || ''}</span>
+                </div>
+                <div className="cita-row__cell">
+                  <span className="cita-row__label">Clínica</span>
+                  <span className="cita-row__value">{cita.clinica || ''}</span>
+                </div>
+                {/* Last prueba with a result (or "No realizado"); the ACO / descarte action below it */}
+                <div className="cita-row__cell">
+                  <span className="cita-row__label">Prueba</span>
+                  {ultimaPrueba ? (
+                    <span className="cita-row__status" style={{ color: ultimoResultado?.color || '#6c757d' }}>
+                      {ultimaPrueba.label.replace('Fecha ', '')} · {ultimoResultado?.label || ''}
+                    </span>
+                  ) : (
+                    <span className="cita-row__status" style={{ color: '#6c757d' }}>No realizado</span>
+                  )}
+                  {accionHecha && <span className="small fw-bold" style={{ color: st.color }}>{st.label}</span>}
+                </div>
+                <div className="d-flex align-items-center gap-1 justify-content-end">
+                  <CIcon icon={abierta ? cilChevronTop : cilChevronBottom} style={{ color: '#444' }} />
+                </div>
+              </div>
+
+              {abierta && (
+                <div className="p-3 bg-white" style={{ border: `2px solid ${rowBg}`, borderTop: 'none' }}>
+                  <CRow>
+                    {/* Left: Transferencia N + date · IP asignado · the two videos */}
+                    <CCol md={5} className="mb-3">
+                      <div className="d-flex align-items-center gap-3 mb-2">
+                        <span style={{ color: '#7a72b0', fontWeight: 700, fontSize: '1.05rem' }}>
+                          Transferencia {numeroTransferencia(tab.id, cita)}
+                        </span>
+                        <CFormInput type="date" size="sm" value={cita.fecha_cita || ''} readOnly aria-label="Fecha de transferencia"
+                          title="Fecha indicada en la preparación" style={{ maxWidth: 150, backgroundColor: '#e9ecef' }} />
+                      </div>
+                      <div className="d-flex align-items-center gap-2 mb-2 flex-wrap">
+                        <span style={transferLbl}>IP Asignado</span>
+                        {renderIpAsignado(tab.id, cita)}
+                      </div>
+                      {TRANSFER_VIDEOS.map(v => {
+                        const url = cita[v.field];
+                        const k = `${cita.id}_${v.key}`;
+                        const subiendo = videoUploading[k] !== undefined;
+                        return (
+                          <div key={v.key} className="d-flex align-items-center gap-1 mb-1">
+                            <span style={transferLbl} className="me-1">{v.label}</span>
+                            {/* One icon: no video → upload; with a video (red) → opens it (replace from the viewer) */}
+                            {url ? (
+                              <CButton size="sm" color="link" className="p-1"
+                                onClick={() => setVideoPreview({ title: `${v.label} — Transferencia ${numeroTransferencia(tab.id, cita)}`, url, tabId: tab.id, cita, video: v })}
+                                title="Ver video" aria-label={`Ver ${v.label}`}
+                                style={{ color: '#d32f2f', '--link-hover-color': '#9a1b1b' }}>
+                                <CIcon icon={cilVideo} size="lg" />
+                              </CButton>
+                            ) : (
+                              <label className="mb-0 p-1" style={{ cursor: subiendo ? 'wait' : 'pointer', color: '#444' }}
+                                title={subiendo ? `Subiendo… ${videoUploading[k]}%` : 'Subir video'}>
+                                <CIcon icon={cilVideo} size="lg" />
+                                <input type="file" accept="video/*" hidden disabled={subiendo}
+                                  onChange={(e) => { const f = e.target.files[0]; e.target.value = ''; uploadTransferVideo(tab.id, cita, v, f); }} />
+                              </label>
+                            )}
+                            {subiendo && <span className="small text-muted">{videoUploading[k]}%</span>}
+                          </div>
+                        );
+                      })}
+                    </CCol>
+                    <CCol md={4} className="mb-3">
+                      <span style={transferLbl}>Dr. Realizante</span>
+                      <div className="mt-1">{renderDrTratante(tab.id, cita, 'Dr. Realizante')}</div>
+                    </CCol>
+                    <CCol md={3} className="mb-3">
+                      <span style={transferLbl}>Clínica:</span>
+                      <div className="mt-1">{renderClinica(tab.id, cita)}</div>
+                    </CCol>
+                  </CRow>
+
+                  <div style={{ borderTop: `1px solid ${PREPA_COLORS.sep}` }}>
+                    {/* Each prueba opens when the previous one is positive; a negative
+                        result ends the sequence (the following ones are not shown) */}
+                    {(() => {
+                      const filas = [];
+                      for (let i = 0; i < PRUEBAS_TRANSFER.length; i++) {
+                        const prev = i > 0 ? pruebas[PRUEBAS_TRANSFER[i - 1].key] : null;
+                        if (prev && esResultadoNegativo(prev.resultado)) break;
+                        const bloqueada = !!prev && !esResultadoPositivo(prev.resultado);
+                        filas.push(renderPruebaRow(tab.id, cita, PRUEBAS_TRANSFER[i], pruebas[PRUEBAS_TRANSFER[i].key], {
+                          bloqueada, anterior: i > 0 ? PRUEBAS_TRANSFER[i - 1].label.replace('Fecha ', '') : '',
+                        }));
+                      }
+                      return filas;
+                    })()}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  // bloqueada: the previous prueba has no positive result yet (whole row disabled)
+  const renderPruebaRow = (tabId, cita, prueba, p, { bloqueada = false, anterior = '' } = {}) => {
+    const sinFecha = !p.fecha || bloqueada;
+    const msgBloqueada = `Se habilita cuando ${anterior} sea positivo`;
+    const negativo = esResultadoNegativo(p.resultado);
+    const k = `${cita.id}_${prueba.key}`;
+    const subiendo = pruebaUploading[k] !== undefined;
+    const lock = 'Bloqueado: ya registrado';
+    return (
+      <div key={prueba.key} className="d-flex align-items-center gap-2 flex-wrap py-2"
+        style={{ borderBottom: `1px solid ${PREPA_COLORS.sep}`, ...(bloqueada ? { opacity: 0.55 } : {}) }}
+        title={bloqueada ? msgBloqueada : undefined}>
+        <span style={{ color: '#7a72b0', fontWeight: 600, minWidth: 175 }}>
+          {bloqueada && <CIcon icon={cilLockLocked} size="sm" className="me-1" />}
+          {prueba.label}
+        </span>
+        <CFormInput type="date" size="sm" value={p.fecha || ''} aria-label={prueba.label}
+          style={{ maxWidth: 150, backgroundColor: p.fecha || bloqueada ? '#f3f3f3' : undefined }}
+          disabled={bloqueada}
+          readOnly={!!p.fecha} title={bloqueada ? msgBloqueada : p.fecha ? 'Para cambiar la fecha usa "Reagendar"' : undefined}
+          onChange={(e) => { if (!p.fecha && e.target.value) updatePrueba(tabId, cita, prueba.key, { fecha: e.target.value }); }} />
+        {p.fecha && p.historial.length > 0 && <CitaR />}
+        {pillBtn('Confirmar WhatsApp', PREPA_COLORS.whatsapp, {
+          onClick: () => updatePrueba(tabId, cita, prueba.key, { whatsapp: true }),
+          disabled: sinFecha || p.whatsapp, done: p.whatsapp,
+          title: p.whatsapp ? 'Bloqueado: para cambiarlo usa "Reagendar"' : sinFecha ? 'Primero selecciona la fecha' : undefined,
+        })}
+        {pillBtn('Reagendar', PREPA_COLORS.reagendar, {
+          onClick: () => reagendarPrueba(tabId, cita, prueba.key), disabled: sinFecha || p.completada,
+          title: p.completada ? 'La prueba ya está completada' : sinFecha ? 'No hay fecha que reagendar' : 'Borra la fecha para seleccionar una nueva',
+        })}
+        {pillBtn('Completada', PREPA_COLORS.completada, {
+          onClick: () => updatePrueba(tabId, cita, prueba.key, { completada: true }),
+          disabled: sinFecha || p.completada, done: p.completada,
+          title: p.completada ? lock : sinFecha ? 'Primero selecciona la fecha' : undefined,
+        })}
+
+        <span className="ms-2 fw-bold" style={{ color: '#7a72b0', letterSpacing: '0.03em' }}>RESULTADO</span>
+        {prueba.resultados.map(r => {
+          const elegido = p.resultado === r.value;
+          return (
+            <span key={r.value} title={bloqueada ? msgBloqueada : !p.completada ? 'Primero marca la prueba como Completada'
+              : elegido ? 'Resultado seleccionado' : p.resultado ? `Cambiar el resultado a ${r.label}` : undefined}
+              style={{ display: 'inline-block' }}>
+              <CButton size="sm" disabled={bloqueada || !p.completada || elegido}
+                className={`prueba-chip${elegido ? ' is-done' : ''}`}
+                onClick={() => (p.resultado
+                  ? setResultadoCambio({ tabId, cita, prueba, valor: r })
+                  : updatePrueba(tabId, cita, prueba.key, { resultado: r.value }))}
+                style={{
+                  borderRadius: 6, fontWeight: 700, fontSize: '0.75rem', padding: '0.15rem 0.4rem',
+                  width: 84, textAlign: 'center',   // same width for every result option
+                  backgroundColor: r.color, borderColor: r.color, color: '#fff',
+                  ...(elegido ? { boxShadow: `0 0 0 2px #fff, 0 0 0 3px ${r.color}` } : {}),
+                }}>
+                {r.label}
+              </CButton>
+            </span>
+          );
+        })}
+
+        <div className="d-flex gap-2 flex-wrap ms-2">
+          {ACCIONES_PRUEBA.map(a => pillBtn(a.label, a.color, {
+            onClick: () => {
+              updatePrueba(tabId, cita, prueba.key, { accion: a.value });
+              if (a.value === 'descarte') requestIndicarDescarte();   // same flow as "Indicar posible descarte"
+            },
+            // Only a negative result opens them (positive → the next prueba instead)
+            disabled: !negativo || !!p.accion, done: p.accion === a.value,
+            title: p.accion ? lock
+              : !p.resultado ? 'Se habilita con un resultado negativo'
+              : !negativo ? 'Resultado positivo: continúa con la siguiente prueba' : undefined,
+          }))}
+        </div>
+
+        {/* File icon: uploads the result PDF (red once uploaded; uploading again replaces it).
+            "Ver" opens it. The cloud icon is reserved for an action not defined yet. */}
+        <div className="d-flex align-items-center gap-1 ms-auto">
+          <label className="mb-0 p-1"
+            style={{ cursor: bloqueada ? 'not-allowed' : subiendo ? 'wait' : 'pointer', color: p.pdf_url ? '#d32f2f' : '#444' }}
+            title={bloqueada ? msgBloqueada : subiendo ? `Subiendo… ${pruebaUploading[k]}%` : p.pdf_url ? 'Reemplazar PDF' : 'Subir PDF'}>
+            <CIcon icon={cilFile} size="lg" />
+            <input type="file" accept="application/pdf" hidden disabled={subiendo || bloqueada}
+              onChange={(e) => { const f = e.target.files[0]; e.target.value = ''; uploadPruebaPdf(tabId, cita, prueba.key, f); }} />
+          </label>
+          {p.pdf_url && (
+            <CButton size="sm" color="link" className="p-0 small" onClick={() => verPruebaPdf(cita, prueba)}
+              aria-label={`Ver PDF ${prueba.label}`} style={{ '--link-hover-color': '#9a1b1b' }}>
+              Ver
+            </CButton>
+          )}
+          <span className="p-1" title="Próximamente" aria-hidden="true" style={{ color: '#bbb', cursor: 'not-allowed' }}>
+            <CIcon icon={cilCloudUpload} size="lg" />
+          </span>
+          {subiendo && <span className="small text-muted">{pruebaUploading[k]}%</span>}
+        </div>
+      </div>
+    );
+  };
+
+  const renderPreparacionControles = (tabId, cita) => {
+    const controles = controlesPorCita[cita.id] || [];
+    const lleno = controles.length >= MAX_CITAS_CONTROL;
+    const t = parseTransferencia(cita.transferencia);
+    const tSt = computeTransferStatus(t);
+    const tCerrada = !!t.estado;
+    const sep = { borderBottom: `1px solid ${PREPA_COLORS.sep}` };
+    // Reagendas are shared: at most MAX_REAGENDAS_CONTROL among all the citas de control of this preparación
+    const totalReagendas = controles.reduce((n, c) => n + (c.no_acudio || []).length, 0);
+    const sinReagendas = totalReagendas >= MAX_REAGENDAS_CONTROL;
+    // History (right column): per cita de control, its reagendadas (past dates) then its current agendada
+    const historialControles = [...controles]
+      .sort((x, y) => x.numero - y.numero)
+      .flatMap(c => [
+        ...(c.no_acudio || []).map(h => ({
+          numero: c.numero, reagendada: true, fecha: h.fecha_cita, remarcada: h.remarcada,
+          confirmada: h.confirmada, asistencia: h.asistencia,
+        })),
+        ...(c.fecha ? [{
+          numero: c.numero, reagendada: false, fecha: c.fecha,
+          confirmada: c.status === 'confirmado', completada: c.asistencia === 'asistio',
+        }] : []),
+      ]);
+    const fechaInput = (value, onSet, disabled, aria) => (
+      <CFormInput type="date" size="sm" value={value || ''} aria-label={aria}
+        style={{ maxWidth: 160, backgroundColor: value || disabled ? '#f3f3f3' : undefined }}
+        readOnly={!!value} disabled={disabled}
+        title={value ? 'Para cambiar la fecha usa "Reagendar"' : undefined}
+        onChange={(e) => { if (!value && e.target.value) onSet(e.target.value); }} />
+    );
+
+    return (
+      <div className="mt-4 pt-3" style={{ borderTop: `2px solid ${PREPA_COLORS.sep}` }}>
+        {/* Citas de control */}
+        <div className="d-flex justify-content-between align-items-center mb-2">
+          <span className="fw-bold" style={{ color: PREPA_COLORS.label }}>
+            Citas de control de preparación
+            <span className="ms-2 small fw-normal text-muted">{controles.length} / {MAX_CITAS_CONTROL}</span>
+          </span>
+          <span title={lleno ? `Máximo ${MAX_CITAS_CONTROL} citas de control por preparación` : undefined}>
+            <CButton size="sm" disabled={lleno} onClick={() => addCitaControl(cita.id)}
+              className="prepa-add-control d-flex align-items-center gap-2">
+              Abrir Cita de Control
+              <span className="prepa-add-control__plus d-inline-flex align-items-center justify-content-center rounded-circle"
+                style={{ width: 22, height: 22, borderWidth: 1.5, borderStyle: 'solid' }}>
+                <CIcon icon={cilPlus} size="sm" />
+              </span>
+            </CButton>
+          </span>
+        </div>
+        <CRow className="g-3">
+        {/* Left: the citas de control */}
+        <CCol lg={7}>
+        <div style={{ borderTop: `1px solid ${PREPA_COLORS.sep}` }}>
+          {controles.length === 0 && (
+            <div className="text-muted small py-2" style={sep}>Sin citas de control.</div>
+          )}
+          {controles.map(ctrl => {
+            const st = computeCitaStatus({ fecha_cita: ctrl.fecha, status: ctrl.status, asistencia: ctrl.asistencia, no_acudio: ctrl.no_acudio });
+            const label = st.key === 'asistio' ? 'Completada' : st.label;
+            const sinFecha = !ctrl.fecha;
+            const confirmada = ctrl.status === 'confirmado';
+            const completada = ctrl.asistencia === 'asistio';
+            return (
+              <div key={ctrl.id} className="py-2" style={sep}>
+                <div className="d-flex align-items-center gap-2 mb-2">
+                  <span className="fw-bold" style={{ color: PREPA_COLORS.label, fontSize: '1.02rem' }}>
+                    Cita de Control {ctrl.numero}
+                  </span>
+                  {ctrl.fecha && (ctrl.no_acudio || []).length > 0 && <CitaR />}
+                  <span className="ms-auto small fw-bold fst-italic" style={{ color: CITA_STATUS_TEXT_COLOR[st.key] || '#6c757d' }}>
+                    {label}
+                  </span>
+                </div>
+                <div className="d-flex align-items-center gap-2 flex-wrap mb-2">
+                  {fechaInput(ctrl.fecha, (v) => updateControl(cita.id, ctrl.id, { fecha: v }), false, `Fecha cita de control ${ctrl.numero}`)}
+                  <CFormInput size="sm" placeholder="Obs.:" value={ctrl.observaciones} aria-label={`Observaciones cita de control ${ctrl.numero}`}
+                    style={{ flex: '1 1 160px', borderRadius: 8 }}
+                    onChange={(e) => updateControl(cita.id, ctrl.id, { observaciones: e.target.value })} />
+                </div>
+                <div className="d-flex gap-2 flex-wrap">
+                  {pillBtn('Confirmar WhatsApp', PREPA_COLORS.whatsapp, {
+                    onClick: () => updateControl(cita.id, ctrl.id, { status: 'confirmado' }),
+                    disabled: sinFecha || confirmada, done: confirmada,
+                    title: confirmada ? 'Bloqueado: para cambiarlo usa "Reagendar"' : sinFecha ? 'Primero selecciona la fecha' : undefined,
+                  })}
+                  {pillBtn('Reagendar', PREPA_COLORS.reagendar, {
+                    onClick: () => reagendarControl(cita.id, ctrl), disabled: sinFecha || sinReagendas,
+                    title: sinReagendas
+                      ? `Ya se usaron las ${MAX_REAGENDAS_CONTROL} reagendas de las citas de control`
+                      : sinFecha ? 'No hay fecha que reagendar' : 'Borra la fecha para seleccionar una nueva',
+                  })}
+                  {pillBtn('Completada', PREPA_COLORS.completada, {
+                    onClick: () => updateControl(cita.id, ctrl.id, { asistencia: 'asistio' }),
+                    disabled: sinFecha || completada, done: completada,
+                    title: completada ? 'Bloqueado: para cambiarlo usa "Reagendar"' : sinFecha ? 'Primero selecciona la fecha' : undefined,
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        </CCol>
+
+        {/* Right: history of agendadas / reagendadas */}
+        <CCol lg={5}>
+          <div className="h-100 p-2" style={{ backgroundColor: '#f7f5fb', borderRadius: 6 }}>
+            <div className="d-flex justify-content-between align-items-center mb-2">
+              <span className="fw-semibold small" style={{ color: PREPA_COLORS.label }}>Historial</span>
+              <span className={`small ${sinReagendas ? 'text-danger fw-semibold' : 'text-muted'}`}>
+                Reagendas: {totalReagendas} / {MAX_REAGENDAS_CONTROL}
+              </span>
+            </div>
+            {historialControles.length === 0 ? (
+              <div className="small text-muted">Sin citas agendadas.</div>
+            ) : (
+              <ul className="list-unstyled small mb-0">
+                {historialControles.map((h, i) => (
+                  <li key={i} className="py-1" style={{ borderBottom: '1px solid #e4e0ee' }}>
+                    <strong>Cita de Control {h.numero}</strong>{' · '}
+                    {h.reagendada ? (
+                      <>
+                        <span style={{ color: CITA_STATUS_TEXT_COLOR.reagendada }}>Reagendada</span>
+                        {' · '}Fecha anterior <strong>{formatYmdShort(h.fecha) || '—'}</strong>
+                        {h.confirmada ? ' · Estaba confirmada por WhatsApp' : ''}
+                        {h.asistencia === 'asistio' ? ' · Estaba completada' : ''}
+                        {' · '}el <strong>{formatYmdShort(h.remarcada) || '—'}</strong>
+                      </>
+                    ) : (
+                      <>
+                        <span style={{ color: CITA_STATUS_TEXT_COLOR.programada }}>Agendada</span>
+                        {' para '}<strong>{formatYmdShort(h.fecha)}</strong>
+                        {h.confirmada ? ' · Confirmada por WhatsApp' : ''}
+                        {h.completada ? ' · Completada' : ''}
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </CCol>
+        </CRow>
+
+        {/* Transferencia */}
+        <div className="mt-3">
+          <div className="d-flex align-items-center gap-3 flex-wrap mb-2">
+            <span style={{ color: '#7a72b0', fontSize: '1.1rem', fontWeight: 600, minWidth: 140 }}>Transferencia</span>
+            {fechaInput(t.fecha, (v) => updateTransfer(tabId, cita, { fecha: v }), tCerrada, 'Fecha de transferencia')}
+            {t.fecha && t.historial.length > 0 && <CitaR />}
+            {pillBtn('Confirmar WhatsApp', PREPA_COLORS.whatsapp, {
+              onClick: () => updateTransfer(tabId, cita, { whatsapp: true }),
+              disabled: !t.fecha || t.whatsapp || tCerrada, done: t.whatsapp,
+              title: t.whatsapp ? 'Bloqueado: para cambiarlo usa "Reagendar"' : !t.fecha ? 'Primero selecciona la fecha' : undefined,
+            })}
+            <span className="ms-auto small fw-bold fst-italic" style={{ color: tSt.color }}>{tSt.label}</span>
+          </div>
+          <div className="d-flex gap-2 flex-wrap">
+            {pillBtn('Reagendar', PREPA_COLORS.reagendar, {
+              onClick: () => reagendarTransfer(tabId, cita), disabled: !t.fecha || tCerrada,
+              title: tCerrada ? 'La transferencia está cerrada' : !t.fecha ? 'No hay fecha que reagendar' : 'Borra la fecha para seleccionar una nueva',
+            })}
+            {pillBtn('Confirmar Transfer', PREPA_COLORS.whatsapp, {
+              onClick: () => setTransferConfirm({ tabId, citaId: cita.id, accion: 'confirmar' }),
+              disabled: !t.fecha || tCerrada, done: t.estado === 'confirmada',
+              title: t.estado === 'confirmada' ? 'Transferencia confirmada' : tCerrada ? 'La transferencia está cerrada' : !t.fecha ? 'Primero selecciona la fecha' : undefined,
+            })}
+            {pillBtn('Anular Transfer', '#d32f2f', {
+              onClick: () => setTransferConfirm({ tabId, citaId: cita.id, accion: 'anular' }),
+              disabled: tCerrada, done: t.estado === 'anulada', solid: true,
+              title: t.estado === 'anulada' ? 'Transferencia anulada' : tCerrada ? 'La transferencia está cerrada' : undefined,
+            })}
+            {/* Confirmed transfer without its register (e.g. confirmed before registers existed) */}
+            {t.estado === 'confirmada' && !(citasPorTab[tabId] || []).some(c =>
+              c.tipo_cita === TIPO_CITA_TRANSFERENCIA && String(c.preparacion_id) === String(cita.id)) && (
+              <CButton size="sm" color="link" className="p-0 ms-2" onClick={() => abrirTransferencia(tabId, cita)}>
+                Abrir Transferencia
+              </CButton>
+            )}
+          </div>
+          {t.historial.length > 0 && (
+            <ul className="list-unstyled small mb-0 mt-2 text-muted">
+              {t.historial.map((h, i) => (
+                <li key={i}>
+                  Fecha anterior <strong>{formatYmdShort(h.fecha_anterior)}</strong>
+                  {' · '}{h.whatsapp ? 'Estaba confirmada por WhatsApp' : 'Sin confirmar'}
+                  {' · '}Reagendada el <strong>{formatYmdShort(h.remarcada)}</strong>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
     );
   };
 
@@ -3541,7 +4958,7 @@ const SortGes = () => {
   // RENDER
   // ═════════════════════════════════════════════════════════════
   return (
-    <CContainer fluid>
+    <CContainer fluid className="sortges-page">
       {alert.show && (
         <CAlert color={alert.type} dismissible onClose={() => setAlert({ show: false })}>
           {alert.message}
@@ -3681,7 +5098,7 @@ const SortGes = () => {
                 </div>
 
                 {/* Live camera */}
-                <CModal visible={showCamera} onClose={closeCamera} alignment="center" size="lg" backdrop="static">
+                <CModal className="sortges-page" visible={showCamera} onClose={closeCamera} alignment="center" size="lg" backdrop="static">
                   <CModalHeader>
                     <CModalTitle>Tomar foto</CModalTitle>
                   </CModalHeader>
@@ -3851,7 +5268,7 @@ const SortGes = () => {
                         </div>
 
                         {/* Confirm generating the payment scheme */}
-                        <CModal visible={showSchemeConfirm} onClose={() => setShowSchemeConfirm(false)} alignment="center">
+                        <CModal className="sortges-page" visible={showSchemeConfirm} onClose={() => setShowSchemeConfirm(false)} alignment="center">
                           <CModalHeader>
                             <CModalTitle>Generar esquema de pagos</CModalTitle>
                           </CModalHeader>
@@ -4090,6 +5507,8 @@ const SortGes = () => {
                       </CCol>
                     </CRow>
                 </StaticSection>
+
+                {renderBriefing()}
               </>
             </CTabPane>
 
@@ -5199,7 +6618,7 @@ const SortGes = () => {
                         color="primary"
                         variant="outline"
                         size="sm"
-                        onClick={addSeguimiento}
+                        onClick={() => addSeguimiento()}
                         style={{ borderColor: '#0098b3', color: '#0098b3' }}
                       >
                         <CIcon icon={cilPlus} className="me-1" />Nuevo seguimiento
@@ -5210,167 +6629,232 @@ const SortGes = () => {
                       <p className="text-muted small">No hay seguimientos registrados.</p>
                     )}
 
-                    {/* One accordion per seguimiento — nested inside the outer one */}
+                    {/* One collapsible row per seguimiento (cita): Etapa · Motivo · SEG SDG ·
+                        Complemento · Incidencia, then the cita (Fecha, buttons, Reporte, Resolución,
+                        Observaciones | history) and the protected notes */}
                     {seguimientos.map((seg, idx) => {
                       const isOpen = seguimientoOpen.includes(seg.id);
-                      const autoStatus = deriveSeguimientoStatus(seg);
-                      const statusInfo = segStatusOpts.find(o => o.value === autoStatus) || segStatusOpts[0];
-                      const informeLabel = informeOpts.find(o => o.value === seg.informe)?.label || '—';
-                      const incidenciaLabel = incidenciaOpts.find(o => o.value === seg.incidencia)?.label || '—';
+                      const st = segStatus(seg);
+                      const etapa = getEtapaPsico(seg.etapa);
+                      const lbl = prenatalLbl;
+                      // Etapa options: in gestation order; an SDG one opens with its Pre Natal cita
+                      const usadas = new Set(seguimientos.filter(o => o.id !== seg.id).map(o => o.etapa).filter(Boolean));
+                      const opcionEtapa = (e) => {
+                        const actual = e.key === seg.etapa;
+                        const desde = e.semana != null ? psicoStatusDesdePrenatal(prenatalDeSemana(e.semana)) : 'programar';
+                        const registrada = usadas.has(e.key) && e.key !== ETAPA_PSICO_ABRIR;
+                        const disponible = actual || (!registrada && !!desde);
+                        const estado = actual ? '' : registrada ? ' — ✓ registrada' : !desde ? ' — Pre Natal sin programar' : '';
+                        return (
+                          <option key={e.key} value={e.key} disabled={!disponible}
+                            style={{ color: !disponible ? '#9e9e9e' : e.alerta ? ROJO_PN : '#222' }}>
+                            {e.label}{estado}
+                          </option>
+                        );
+                      };
+                      const prenatal = etapa?.semana != null ? prenatalDeSemana(etapa.semana) : null;
+                      const prenatalSt = prenatal ? computeCitaStatus(prenatal) : null;
+                      const history = seg.no_acudio || [];
+                      const sinFecha = !seg.programar;
+                      const concluida = seg.asistencia === 'asistio';
+                      const resol = RESOLUCION_OPTIONS_PRENATAL.find(o => o.value === seg.resolucion);
+                      const selCol = (field, opts, placeholder = 'Seleccionar...') => (
+                        <CFormSelect size="sm" value={seg[field] || ''} aria-label={field}
+                          onChange={(e) => updateSeguimiento(seg.id, field, e.target.value)}>
+                          <option value="">{placeholder}</option>
+                          {opts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                          {seg[field] && !opts.some(o => o.value === seg[field]) && <option value={seg[field]}>{seg[field]} (anterior)</option>}
+                        </CFormSelect>
+                      );
 
                       return (
-                        <div key={seg.id} className="border rounded mb-2 overflow-hidden">
-                          {/* ── Custom accordion header ── */}
-                          <div
-                            className="d-flex align-items-center justify-content-between px-3 py-2"
-                            style={{
-                              backgroundColor: isOpen ? '#e8f6f9' : '#f8f9fa',
-                              cursor: 'pointer',
-                              borderBottom: isOpen ? '1px solid #dee2e6' : 'none',
-                            }}
+                        <div key={seg.id} className="mb-1">
+                          {/* ── Header: Etapa · Fecha de cita · Status ── */}
+                          <div className="cita-row" role="button" tabIndex={0} aria-expanded={isOpen}
+                            style={{ backgroundColor: '#d9eef3' }}
                             onClick={() => toggleSeguimientoOpen(seg.id)}
-                          >
-                            {/* Summary chips */}
-                            <div className="d-flex align-items-center gap-2 flex-wrap">
-                              <strong style={{ color: '#0098b3', minWidth: '140px' }}>
-                                {seg.etapa || `Seguimiento ${idx + 1}`}
-                              </strong>
-                              {seg.programar && (
-                                <CBadge color="light" textColor="dark" className="border">
-                                  📅 {seg.programar}
-                                </CBadge>
-                              )}
-                              <CBadge color={statusInfo.color}>{statusInfo.label}</CBadge>
-                              {seg.informe && (
-                                <CBadge color="info" style={{ backgroundColor: '#0098b3' }}>
-                                  {informeLabel}
-                                </CBadge>
-                              )}
-                              {seg.incidencia && seg.incidencia !== 'sin_incidencias' && (
-                                <CBadge color="warning">{incidenciaLabel}</CBadge>
-                              )}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSeguimientoOpen(seg.id); } }}>
+                            <div className="cita-row__cell">
+                              <span className="cita-row__value cita-row__motivo">{etapa?.label || seg.etapa || `Seguimiento ${idx + 1}`}</span>
                             </div>
-                            {/* Right actions */}
-                            <div className="d-flex align-items-center gap-2 ms-2 flex-shrink-0">
-                              <CButton
-                                size="sm"
-                                color="danger"
-                                variant="ghost"
+                            <div className="cita-row__cell">
+                              <span className="cita-row__label">Fecha</span>
+                              <span className="cita-row__value">{seg.programar ? formatYmdShort(seg.programar) : '—'}</span>
+                              {seg.programar && st.reagendada && <CitaR />}
+                            </div>
+                            <div className="cita-row__cell">
+                              <span className="cita-row__label">Motivo</span>
+                              <span className="cita-row__value">{MOTIVOS_PSICO.find(m => m.value === seg.motivo)?.label || '—'}</span>
+                            </div>
+                            <div className="cita-row__cell">
+                              <span className="cita-row__label">Resolución</span>
+                              <span className="cita-row__value">{resol?.label || '—'}</span>
+                            </div>
+                            <div className="cita-row__cell">
+                              <span className="cita-row__label">Status</span>
+                              <span className="cita-row__status" style={{ color: st.hex }}>{st.label}</span>
+                            </div>
+                            <div className="d-flex align-items-center gap-1 justify-content-end">
+                              <CButton size="sm" color="danger" variant="ghost" className="py-0"
                                 onClick={e => { e.stopPropagation(); deleteSeguimiento(seg.id); }}
-                                title="Eliminar seguimiento"
-                              >
+                                onKeyDown={(e) => e.stopPropagation()} title="Eliminar seguimiento">
                                 <CIcon icon={cilTrash} />
                               </CButton>
-                              <span className="text-muted small">{isOpen ? '▲' : '▼'}</span>
+                              <CIcon icon={isOpen ? cilChevronTop : cilChevronBottom} style={{ color: '#444' }} />
                             </div>
                           </div>
 
-                          {/* ── Expanded form body ── */}
                           {isOpen && (
-                            <div className="p-3">
+                            <div className="p-3 bg-white" style={{ border: '2px solid #d9eef3', borderTop: 'none' }}>
+                              <div className="small mb-3" style={{ color: '#555' }}>
+                                Se despliega la opción de las citas correctamente en su tiempo de gestación y SDG
+                              </div>
+                              {/* Etapa · Motivo de Cita (+ SEG SDG · Status) */}
                               <CRow>
-                                {/* Etapa */}
-                                <CCol md={4} className="mb-3">
-                                  <CFormLabel className="fw-semibold small text-muted">Etapa:</CFormLabel>
-                                  {renderSegInput(seg.id, 'etapa', seg.etapa, 'text', 'Nombre de la etapa')}
+                                <CCol md={5} className="mb-3">
+                                  {lbl('Etapa')}
+                                  <CFormSelect size="sm" aria-label="Etapa" value={seg.etapa || ''}
+                                    style={{ color: etapa?.alerta ? ROJO_PN : undefined }}
+                                    onChange={(e) => {
+                                      const v = e.target.value;
+                                      updateSegFields(seg.id, {
+                                        etapa: v, motivo: motivoPsicoDeEtapa(v),
+                                        ...(v ? { eventos: segConEvento(seg, `Etapa: ${getEtapaPsico(v)?.label}`) } : {}),
+                                      });
+                                    }}>
+                                    <option value="">Seleccionar...</option>
+                                    {ETAPAS_PSICO.map(opcionEtapa)}
+                                    {seg.etapa && !etapa && <option value={seg.etapa}>{seg.etapa} (anterior)</option>}
+                                  </CFormSelect>
                                 </CCol>
-
-                                {/* Motivo */}
-                                <CCol md={4} className="mb-3">
-                                  <CFormLabel className="fw-semibold small text-muted">Motivo:</CFormLabel>
-                                  {renderSegSelect(seg.id, 'motivo', seg.motivo, motivoOpts)}
-                                </CCol>
-
-                                {/* Complemento */}
-                                <CCol md={4} className="mb-3">
-                                  <CFormLabel className="fw-semibold small text-muted">Complemento:</CFormLabel>
-                                  {renderSegSelect(seg.id, 'complemento', seg.complemento, complementoOpts)}
-                                </CCol>
-
-                                {/* Complemento 2 */}
-                                <CCol md={4} className="mb-3">
-                                  <CFormLabel className="fw-semibold small text-muted">Complemento 2:</CFormLabel>
-                                  {renderSegSelect(seg.id, 'complemento2', seg.complemento2, complemento2Opts)}
-                                </CCol>
-
-                                {/* Programar */}
-                                <CCol md={4} className="mb-3">
-                                  <CFormLabel className="fw-semibold small text-muted">Programar:</CFormLabel>
-                                  {renderSegInput(seg.id, 'programar', seg.programar, 'date')}
-                                </CCol>
-
-                                {/* Status — auto-derived, read-only */}
-                                <CCol md={4} className="mb-3">
-                                  <CFormLabel className="fw-semibold small text-muted">Status:</CFormLabel>
-                                  <div className="mt-1">
-                                    <CBadge color={statusInfo.color} style={{ fontSize: '0.85rem', padding: '0.35em 0.65em' }}>
-                                      {statusInfo.label}
-                                    </CBadge>
+                                <CCol md={7} className="mb-3">
+                                  <div className="d-flex align-items-center gap-2 mb-2">
+                                    <span style={{ minWidth: 110 }}>{lbl('Motivo de Cita')}</span>
+                                    <CFormInput size="sm" readOnly aria-label="Motivo de cita" style={{ maxWidth: 220, backgroundColor: '#e9ecef', color: seg.motivo === 'caso_en_curso' ? ROJO_PN : undefined }}
+                                      value={MOTIVOS_PSICO.find(m => m.value === seg.motivo)?.label || ''} placeholder="Según la etapa" />
                                   </div>
-                                </CCol>
-
-                                {/* Asistencia */}
-                                <CCol md={4} className="mb-3">
-                                  <CFormLabel className="fw-semibold small text-muted">Asistencia:</CFormLabel>
-                                  {renderSegSelect(seg.id, 'asistencia', seg.asistencia, asistenciaOpts)}
-                                </CCol>
-
-                                {/* Informe resolución */}
-                                <CCol md={4} className="mb-3">
-                                  <CFormLabel className="fw-semibold small text-muted">Informe resolución:</CFormLabel>
-                                  {renderSegSelect(seg.id, 'informe', seg.informe, informeOpts)}
-                                </CCol>
-
-                                {/* Incidencia */}
-                                <CCol md={4} className="mb-3">
-                                  <CFormLabel className="fw-semibold small text-muted">Incidencia:</CFormLabel>
-                                  {renderSegSelect(seg.id, 'incidencia', seg.incidencia, incidenciaOpts)}
-                                </CCol>
-
-                                {/* ── Historial de seguimiento — password-gated ── */}
-                                <CCol md={12} className="mb-3">
-                                  <CFormLabel className="fw-semibold small text-muted">
-                                    Historial de seguimiento:
-                                  </CFormLabel>
-                                  {historialUnlocked[seg.id] ? (
-                                    <div>
-                                      <CFormTextarea
-                                        rows={3}
-                                        size="sm"
-                                        value={seg.historial}
-                                        onChange={e => updateSeguimiento(seg.id, 'historial', e.target.value)}
-                                        placeholder="Notas del seguimiento…"
-                                      />
-                                      <div className="text-end mt-1">
-                                        <CButton
-                                          size="sm" color="secondary" variant="ghost"
-                                          onClick={() => setHistorialUnlocked(prev => {
-                                            const n = { ...prev }; delete n[seg.id]; return n;
-                                          })}
-                                          title="Ocultar historial"
-                                        >
-                                          <CIcon icon={cilLockLocked} className="me-1" />Ocultar
-                                        </CButton>
-                                      </div>
-                                    </div>
-                                  ) : (
-                                    <div
-                                      className="d-flex align-items-center gap-2 p-2 rounded"
-                                      style={{ backgroundColor: '#f8f9fa', border: '1px dashed #ced4da' }}
-                                    >
-                                      <CIcon icon={cilLockLocked} className="text-muted" />
-                                      <span className="text-muted small">Contenido protegido</span>
-                                      <CButton
-                                        size="sm" color="warning" variant="outline"
-                                        className="ms-auto"
-                                        onClick={() => requestHistorialUnlock(seg.id)}
-                                      >
-                                        <CIcon icon={cilLockLocked} className="me-1" />Desbloquear
-                                      </CButton>
+                                  {/* SEG SDG: date and status of the Pre Natal cita of that week */}
+                                  {etapa?.semana != null && (
+                                    <div className="d-flex align-items-center gap-2 flex-wrap">
+                                      <span style={{ minWidth: 110 }}>{lbl('SEG SDG')}</span>
+                                      <CFormInput type="date" size="sm" readOnly value={prenatal?.fecha_cita || ''} aria-label="Fecha de la cita Pre Natal"
+                                        style={{ maxWidth: 160, backgroundColor: '#e9ecef' }} title="Fecha de la cita Pre Natal de esta semana" />
+                                      {lbl('Status')}
+                                      <span className="small fw-bold fst-italic" style={{ color: prenatalSt ? (CITA_STATUS_TEXT_COLOR[prenatalSt.key] || '#6c757d') : '#9e9e9e' }}>
+                                        {prenatalSt ? (prenatal.asistencia === 'asistio' ? 'Concluida' : prenatalSt.label) : 'Sin cita Pre Natal'}
+                                      </span>
                                     </div>
                                   )}
                                 </CCol>
                               </CRow>
+                              {/* Complemento · Incidencia */}
+                              <CRow>
+                                <CCol md={5} className="mb-3">
+                                  {lbl('Complemento')}
+                                  {selCol('complemento', COMPLEMENTOS_PSICO)}
+                                </CCol>
+                                <CCol md={5} className="mb-3">
+                                  {lbl('Incidencia')}
+                                  {selCol('incidencia', INCIDENCIAS_PSICO)}
+                                </CCol>
+                              </CRow>
+
+                              {/* Fecha de Cita + Status + buttons */}
+                              <div className="d-flex align-items-center gap-2 flex-wrap mb-3 mt-2">
+                                <span style={{ minWidth: 150 }}>{lbl('Fecha de Cita')}</span>
+                                <CFormInput type="date" size="sm" value={seg.programar || ''} aria-label="Fecha de cita"
+                                  style={{ maxWidth: 160, backgroundColor: seg.programar ? '#f3f3f3' : undefined }}
+                                  readOnly={!!seg.programar} title={seg.programar ? 'Para cambiar la fecha usa "Reagendar"' : undefined}
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    if (!seg.programar && v) updateSegFields(seg.id, { programar: v, eventos: segConEvento(seg, `Cita agendada para ${formatYmdShort(v)}`) });
+                                  }} />
+                                {lbl('Status')}
+                                <span className="small fw-bold fst-italic me-2" style={{ color: st.hex }}>{st.label}</span>
+                                {pillBtn('Confirmar WhatsApp', PREPA_COLORS.whatsapp, {
+                                  onClick: () => updateSegFields(seg.id, { confirmada: true, eventos: segConEvento(seg, 'Confirmada por WhatsApp') }),
+                                  disabled: sinFecha || seg.confirmada, done: seg.confirmada,
+                                  title: seg.confirmada ? 'Bloqueado: para cambiarlo usa "Reagendar"' : sinFecha ? 'Primero selecciona la fecha' : undefined,
+                                })}
+                                {pillBtn(`Reagendar${history.length ? ` (${history.length})` : ''}`, PREPA_COLORS.reagendar, {
+                                  onClick: () => updateSegFields(seg.id, {
+                                    no_acudio: [...history, { fecha_cita: seg.programar, remarcada: todayYmd(), confirmada: !!seg.confirmada }],
+                                    programar: '', confirmada: false, asistencia: '', eventos: segConEvento(seg, 'Reagendada'),
+                                  }),
+                                  disabled: sinFecha, title: sinFecha ? 'No hay fecha que reagendar' : 'Borra la fecha para seleccionar una nueva',
+                                })}
+                                {pillBtn('Concluir Cita', '#2b3a8c', {
+                                  onClick: () => updateSegFields(seg.id, { asistencia: 'asistio', eventos: segConEvento(seg, 'Cita concluida') }),
+                                  disabled: sinFecha || concluida || !seg.resolucion, done: concluida,
+                                  title: concluida ? 'Bloqueado: para cambiarlo usa "Reagendar"' : sinFecha ? 'Primero selecciona la fecha'
+                                    : !seg.resolucion ? 'Primero selecciona la Resolución' : undefined,
+                                })}
+                              </div>
+                              {/* Entrega de Reporte · Resolución */}
+                              <div className="d-flex align-items-center gap-2 flex-wrap mb-3">
+                                <span style={{ minWidth: 150 }}>{lbl('Entrega de Reporte:')}</span>
+                                <CFormInput type="date" size="sm" value={seg.entrega_reporte || ''} aria-label="Entrega de reporte" style={{ maxWidth: 160 }}
+                                  onChange={(e) => updateSeguimiento(seg.id, 'entrega_reporte', e.target.value)} />
+                                <span className="ms-lg-3">{lbl('Resolución :')}</span>
+                                <CFormSelect size="sm" aria-label="Resolución" value={seg.resolucion || ''} style={{ maxWidth: 230, color: resol?.alerta ? ROJO_PN : undefined }}
+                                  onChange={(e) => updateSegFields(seg.id, {
+                                    resolucion: e.target.value,
+                                    ...(e.target.value ? { eventos: segConEvento(seg, `Resolución: ${RESOLUCION_OPTIONS_PRENATAL.find(o => o.value === e.target.value)?.label}`) } : {}),
+                                  })}>
+                                  <option value="">Seleccionar...</option>
+                                  {RESOLUCION_OPTIONS_PRENATAL.map(o => (
+                                    <option key={o.value} value={o.value} style={{ color: o.alerta ? ROJO_PN : '#222' }}>{o.label}</option>
+                                  ))}
+                                </CFormSelect>
+                              </div>
+                              {/* Observaciones | history */}
+                              <CRow className="mb-3">
+                                <CCol md={7}>
+                                  {lbl('Observaciones:')}
+                                  <CFormTextarea rows={4} size="sm" value={seg.observaciones || ''} placeholder="Observaciones"
+                                    onChange={(e) => updateSeguimiento(seg.id, 'observaciones', e.target.value)} />
+                                </CCol>
+                                <CCol md={5} style={{ borderLeft: '1px solid #8fa3d1' }}>
+                                  {(seg.eventos || []).length === 0 ? (
+                                    <div className="small text-muted mt-4">Sin movimientos</div>
+                                  ) : (
+                                    <ul className="list-unstyled small mb-0 mt-2 text-end">
+                                      {seg.eventos.map((h, i) => (
+                                        <li key={i} className="mb-1">{formatYmdShort(h.fecha)} - {h.evento}{h.usuario ? ` - ${h.usuario}` : ''}</li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </CCol>
+                              </CRow>
+
+                              {/* ── Historial de seguimiento (protected notes) — password-gated ── */}
+                              <div className="mb-1">
+                                <CFormLabel className="fw-semibold small text-muted">Historial de seguimiento (confidencial):</CFormLabel>
+                                {historialUnlocked[seg.id] ? (
+                                  <div>
+                                    <CFormTextarea rows={3} size="sm" value={seg.historial}
+                                      onChange={e => updateSeguimiento(seg.id, 'historial', e.target.value)}
+                                      placeholder="Notas del seguimiento…" />
+                                    <div className="text-end mt-1">
+                                      <CButton size="sm" color="secondary" variant="ghost"
+                                        onClick={() => setHistorialUnlocked(prev => { const n = { ...prev }; delete n[seg.id]; return n; })}
+                                        title="Ocultar historial">
+                                        <CIcon icon={cilLockLocked} className="me-1" />Ocultar
+                                      </CButton>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="d-flex align-items-center gap-2 p-2 rounded"
+                                    style={{ backgroundColor: '#f8f9fa', border: '1px dashed #ced4da' }}>
+                                    <CIcon icon={cilLockLocked} className="text-muted" />
+                                    <span className="text-muted small">Contenido protegido</span>
+                                    <CButton size="sm" color="warning" variant="outline" className="ms-auto"
+                                      onClick={() => requestHistorialUnlock(seg.id)}>
+                                      <CIcon icon={cilLockLocked} className="me-1" />Desbloquear
+                                    </CButton>
+                                  </div>
+                                )}
+                              </div>
                             </div>
                           )}
                         </div>
@@ -5386,7 +6870,21 @@ const SortGes = () => {
 
               {/* Sub-tabs — each holds its own independent list of citas (maroon bar, "|" separated).
                   The ones after Iniciales stay locked until its 3 citas allow it (getInicialesAcceso). */}
-              <div className="cita-subtabs mb-3" role="tablist" aria-label="Secciones de cita previa">
+              <div className="cita-subtabs mb-3">
+                {/* Title of the selected sub-tab, at the left of the bar */}
+                <h5 className="cita-subtabs__title mb-0">
+                  {citaPreviaActiveTab === TAB_TODAS
+                    ? 'All'
+                    : (CITA_PREVIA_TABS.find((t) => t.id === citaPreviaActiveTab) || CITA_PREVIA_TABS[0]).label}
+                </h5>
+                <div className="cita-subtabs__tabs" role="tablist" aria-label="Secciones de cita previa">
+                {/* "All": every cita of every section */}
+                <button type="button" role="tab" aria-selected={citaPreviaActiveTab === TAB_TODAS}
+                  className={`cita-subtabs__tab${citaPreviaActiveTab === TAB_TODAS ? ' is-active' : ''}`}
+                  onClick={() => setCitaPreviaActiveTab(TAB_TODAS)}>
+                  All
+                </button>
+                <span className="cita-subtabs__sep" aria-hidden="true">|</span>
                 {CITA_PREVIA_TABS.map((tab, i) => {
                   const bloqueadoIniciales = tab.id !== 'iniciales' && !inicialesAcceso.ok;
                   const bloqueadoTratamiento = tab.id === 'prepa_transfer' && tratamientosActivos.length > 0;
@@ -5405,9 +6903,13 @@ const SortGes = () => {
                     </React.Fragment>
                   );
                 })}
+                </div>
               </div>
 
               <CTabContent>
+                <CTabPane visible={citaPreviaActiveTab === TAB_TODAS}>
+                  {citaPreviaActiveTab === TAB_TODAS && renderTodasCitas()}
+                </CTabPane>
                 {CITA_PREVIA_TABS.map((tab) => (
                   <CTabPane key={tab.id} visible={citaPreviaActiveTab === tab.id}>
                     {tab.id === 'iniciales' ? (
@@ -5422,10 +6924,16 @@ const SortGes = () => {
                       renderTratamientoAviso()
                     ) : (
                       <>
-                        {/* Each sub-tab: a "Citas" block and a "Laboratorios" block */}
+                        {/* Each sub-tab: a "Citas" block and a "Laboratorios" block
+                            (Prepa/Transfer: Preparaciones, then their Transferencias) */}
                         {renderCitaBlock(tab, 'cita')}
-                        <div className="my-3" style={{ height: 6, backgroundColor: '#a14567' }} aria-hidden="true" />
-                        {renderCitaBlock(tab, 'laboratorio')}
+                        {/* Pre Natal has no Laboratorios block; Prepa/Transfer shows its Transferencias instead */}
+                        {!SIN_LABORATORIOS.includes(tab.id) && (
+                          <>
+                            <div className="my-3" style={{ height: 6, backgroundColor: '#a14567' }} aria-hidden="true" />
+                            {tab.id === 'prepa_transfer' ? renderTransferenciasBlock(tab) : renderCitaBlock(tab, 'laboratorio')}
+                          </>
+                        )}
                       </>
                     )}
                   </CTabPane>
@@ -5483,7 +6991,7 @@ const SortGes = () => {
       </CModal>
 
       {/* ── Unlock password modal ──────────────────────────── */}
-      <CModal visible={showPasswordModal} onClose={cancelUnlock}>
+      <CModal className="sortges-page" visible={showPasswordModal} onClose={cancelUnlock}>
         <CModalHeader><CModalTitle>Desbloquear campo</CModalTitle></CModalHeader>
         <CModalBody>
           <p>Ingrese la contraseña de administrador para desbloquear este campo:</p>
@@ -5503,7 +7011,7 @@ const SortGes = () => {
       </CModal>
 
       {/* ── Modal: Nuevo / Editar Seguro de Vida ──────────── */}
-      <CModal visible={modalVida === 'new'} onClose={() => setModalVida(null)} size="lg">
+      <CModal className="sortges-page" visible={modalVida === 'new'} onClose={() => setModalVida(null)} size="lg">
         <CModalHeader>
           <CModalTitle>{editingVidaId !== null ? 'Editar seguro de vida' : 'Nuevo seguro de vida'}</CModalTitle>
         </CModalHeader>
@@ -5617,7 +7125,7 @@ const SortGes = () => {
       </CModal>
 
       {/* ── Modal: Contraseña para editar Seguro de Vida ──── */}
-      <CModal visible={showVidaEditModal} onClose={cancelVidaEdit}>
+      <CModal className="sortges-page" visible={showVidaEditModal} onClose={cancelVidaEdit}>
         <CModalHeader>
           <CModalTitle>
             <CIcon icon={cilLockLocked} className="me-2 text-warning" />
@@ -5652,7 +7160,7 @@ const SortGes = () => {
 
       {/* ── Modal: Nuevo / Editar registro de seguro (Gastos Médicos Mayores) ───
            Same fields as Listado de seguros; GESCA/GESTA = this register. */}
-      <CModal visible={modalMat === 'new'} onClose={closeMatModal} size="lg" alignment="center">
+      <CModal className="sortges-page" visible={modalMat === 'new'} onClose={closeMatModal} size="lg" alignment="center">
         <CModalHeader>
           <CModalTitle>
             {editingMatId !== null ? 'Editar registro de seguro' : 'Nuevo registro de seguro'}
@@ -5763,7 +7271,7 @@ const SortGes = () => {
       </CModal>
 
       {/* ── Modal: Eliminar seguro de vida ── */}
-      <CModal visible={!!deleteVidaTarget} onClose={() => setDeleteVidaTarget(null)} alignment="center">
+      <CModal className="sortges-page" visible={!!deleteVidaTarget} onClose={() => setDeleteVidaTarget(null)} alignment="center">
         <CModalHeader>
           <CModalTitle>Eliminar seguro de vida</CModalTitle>
         </CModalHeader>
@@ -5787,7 +7295,7 @@ const SortGes = () => {
       </CModal>
 
       {/* ── Modal: Eliminar registro de seguro (same as Listado de seguros) ── */}
-      <CModal visible={!!deleteMatTarget} onClose={() => setDeleteMatTarget(null)} alignment="center">
+      <CModal className="sortges-page" visible={!!deleteMatTarget} onClose={() => setDeleteMatTarget(null)} alignment="center">
         <CModalHeader>
           <CModalTitle>Eliminar registro de seguro</CModalTitle>
         </CModalHeader>
@@ -5814,7 +7322,7 @@ const SortGes = () => {
       </CModal>
 
       {/* ── Modal: Vista previa del comprobante (PDF) ─────── */}
-      <CModal visible={!!pdfPreview} onClose={closePdfPreview} size="xl" alignment="center">
+      <CModal className="sortges-page" visible={!!pdfPreview} onClose={closePdfPreview} size="xl" alignment="center">
         <CModalHeader>
           <CModalTitle>{pdfPreview?.title}</CModalTitle>
         </CModalHeader>
@@ -5854,7 +7362,7 @@ const SortGes = () => {
       </CModal>
 
       {/* ── Modal: Registrar Pago de Cuota ────────────────── */}
-      <CModal visible={modalMat === 'pago'} onClose={() => setModalMat(null)}>
+      <CModal className="sortges-page" visible={modalMat === 'pago'} onClose={() => setModalMat(null)}>
         <CModalHeader>
           <CModalTitle>Registrar pago</CModalTitle>
         </CModalHeader>
@@ -5927,7 +7435,7 @@ const SortGes = () => {
         </CModalFooter>
       </CModal>
       {/* ── Modal: Contraseña para editar PAGO de Seguro de Vida ── */}
-      <CModal visible={showVidaPagoEditModal} onClose={cancelVidaPagoEdit}>
+      <CModal className="sortges-page" visible={showVidaPagoEditModal} onClose={cancelVidaPagoEdit}>
         <CModalHeader>
           <CModalTitle>
             <CIcon icon={cilLockLocked} className="me-2 text-warning" />
@@ -5961,7 +7469,7 @@ const SortGes = () => {
       </CModal>
 
       {/* ── Modal: Contraseña para editar/eliminar pago de Gastos Médicos Mayores ── */}
-      <CModal visible={showMatPagoEditModal} onClose={cancelMatPagoAction}>
+      <CModal className="sortges-page" visible={showMatPagoEditModal} onClose={cancelMatPagoAction}>
         <CModalHeader>
           <CModalTitle>
             <CIcon icon={cilLockLocked} className="me-2 text-warning" />
@@ -6003,7 +7511,7 @@ const SortGes = () => {
       </CModal>
 
       {/* ── Historial unlock modal ────────────────────────── */}
-      <CModal visible={showHistorialModal} onClose={cancelHistorialUnlock}>
+      <CModal className="sortges-page" visible={showHistorialModal} onClose={cancelHistorialUnlock}>
         <CModalHeader>
           <CModalTitle>
             <CIcon icon={cilLockLocked} className="me-2 text-warning" />
@@ -6037,7 +7545,7 @@ const SortGes = () => {
       </CModal>
 
       {/* ── Modal: Confirmar "Indicar posible descarte" ───── */}
-      <CModal visible={showDescarteModal} onClose={cancelIndicarDescarte}>
+      <CModal className="sortges-page" visible={showDescarteModal} onClose={cancelIndicarDescarte}>
         <CModalHeader>
           <CModalTitle>
             <CIcon icon={cilWarning} className="me-2 text-danger" />
@@ -6115,17 +7623,54 @@ const SortGes = () => {
         .psico-row:hover {
           background-color: #fafafa;
         }
+        /* The app's global style (scss/components/_general.scss) makes every button's
+           text white on hover (!important). Here each button keeps a readable hover: */
+        /* pill buttons (Confirmar WhatsApp, Reagendar, Completada, Enviar a ACO…):
+           white with colored text → filled with their color, white text */
+        .sortges-page .btn.prepa-pill:hover:not(:disabled) {
+          background-color: var(--pill-color) !important;
+          border-color: var(--pill-color) !important;
+          color: #fff !important;
+        }
+        /* (disabled, link and colored buttons: sortGesButtons.css) */
+
+        /* "Abrir Cita de Control": navy outline; on hover it fills navy with white text.
+           CoreUI's own button variables are set too, so its theme can't override them. */
+        .sortges-page .btn.prepa-add-control {
+          --cui-btn-color: #1f2f5c; --cui-btn-bg: #fff; --cui-btn-border-color: #1f2f5c;
+          --cui-btn-hover-color: #fff; --cui-btn-hover-bg: #1f2f5c; --cui-btn-hover-border-color: #1f2f5c;
+          --cui-btn-active-color: #fff; --cui-btn-active-bg: #16223f; --cui-btn-active-border-color: #16223f;
+          color: #1f2f5c !important; background-color: #fff !important; border: 1.5px solid #1f2f5c !important;
+          font-weight: 600; border-radius: 999px; padding: .2rem .4rem .2rem .8rem;
+        }
+        .sortges-page .btn.prepa-add-control .prepa-add-control__plus { border-color: #1f2f5c; }
+        .sortges-page .btn.prepa-add-control:hover:not(:disabled),
+        .sortges-page .btn.prepa-add-control:focus-visible {
+          color: #fff !important; background-color: #1f2f5c !important;
+        }
+        .sortges-page .btn.prepa-add-control:hover:not(:disabled) .prepa-add-control__plus,
+        .sortges-page .btn.prepa-add-control:focus-visible .prepa-add-control__plus { border-color: #fff; }
+        .sortges-page .btn.prepa-add-control:active:not(:disabled) {
+          color: #fff !important; background-color: #16223f !important;
+        }
+
         /* ── Cita Previa (sub-tab bar + collapsible rows) ── */
         .cita-subtabs {
-          display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
-          gap: 0 .35rem; padding: .55rem 1rem; background: #a14567; border-radius: 2px;
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+          gap: .25rem 1rem; padding: .55rem 1rem; background: #a14567; border-radius: 2px;
+        }
+        .cita-subtabs__title { color: #fff; font-weight: 700; font-size: 1.15rem; }
+        .cita-subtabs__tabs {
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 .35rem; margin-left: auto;
         }
         .cita-subtabs__sep { color: #fff; font-weight: 700; }
         .cita-subtabs__tab {
           background: none; border: none; color: #fff; font-size: 1.05rem; padding: 0 .35rem; cursor: pointer;
         }
         .cita-subtabs__tab.is-active { font-weight: 700; }
-        .cita-subtabs__tab.is-locked { opacity: .65; }
+        /* Not available yet (previous section not completed): light gray */
+        .cita-subtabs__tab.is-locked { color: #c8c8c8; opacity: 1; cursor: not-allowed; }
+        .cita-subtabs__tab.is-locked:hover { text-decoration: none; }
         .cita-subtabs__tab:hover { text-decoration: underline; }
         .cita-subtabs__tab:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
         .cita-row {
@@ -6145,8 +7690,124 @@ const SortGes = () => {
           .cita-row { grid-template-columns: 1fr 1fr auto; row-gap: .25rem; }
         }
       `}</style>
+      {/* ── Prepa/Transfer: Confirmar / Anular Transfer (can't be undone) ── */}
+      <CModal className="sortges-page" visible={!!transferConfirm} onClose={() => setTransferConfirm(null)} alignment="center">
+        <CModalHeader>
+          <CModalTitle>{transferConfirm?.accion === 'anular' ? 'Anular transferencia' : 'Confirmar transferencia'}</CModalTitle>
+        </CModalHeader>
+        <CModalBody>
+          {transferConfirm?.accion === 'anular'
+            ? 'La transferencia de esta preparación quedará anulada.'
+            : 'La transferencia de esta preparación quedará confirmada.'}{' '}
+          Después ya no se podrá cambiar.
+        </CModalBody>
+        <CModalFooter>
+          <CButton color="secondary" variant="outline" onClick={() => setTransferConfirm(null)}>Cancelar</CButton>
+          <CButton color={transferConfirm?.accion === 'anular' ? 'danger' : 'success'} className="text-white"
+            onClick={() => {
+              const tc = transferConfirm;
+              setTransferConfirm(null);
+              const cita = (citasPorTab[tc.tabId] || []).find(c => c.id === tc.citaId);
+              if (cita) {
+                updateTransfer(tc.tabId, cita, { estado: tc.accion === 'anular' ? 'anulada' : 'confirmada' });
+                if (tc.accion === 'confirmar') abrirTransferencia(tc.tabId, cita);
+              }
+            }}>
+            {transferConfirm?.accion === 'anular' ? 'Anular Transfer' : 'Confirmar Transfer'}
+          </CButton>
+        </CModalFooter>
+      </CModal>
+
+      {/* ── Preparación 5+ : admin permission ── */}
+      <CModal className="sortges-page" visible={!!prepaPermiso} onClose={cerrarPrepaPermiso} alignment="center">
+        <CModalHeader>
+          <CModalTitle>
+            <CIcon icon={cilLockLocked} className="me-2 text-warning" />
+            Permiso de administrador
+          </CModalTitle>
+        </CModalHeader>
+        <CModalBody>
+          <p className="small mb-3">
+            Ya hay {PREPAS_LIBRES} o más preparaciones. Para abrir la{' '}
+            <strong>Preparación {prepaPermiso?.preset?.numero_preparacion || ''}</strong> se necesita la autorización de un administrador.
+          </p>
+          <CFormLabel>Contraseña de administrador:</CFormLabel>
+          <CFormInput type="password" value={prepaPermisoPwd} placeholder="Contraseña" autoFocus
+            invalid={!!prepaPermisoError}
+            onChange={(e) => { setPrepaPermisoPwd(e.target.value); setPrepaPermisoError(''); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && prepaPermisoPwd) confirmarPrepaPermiso(); }} />
+          {prepaPermisoError && <div className="text-danger small mt-1">{prepaPermisoError}</div>}
+        </CModalBody>
+        <CModalFooter>
+          <CButton color="secondary" variant="outline" onClick={cerrarPrepaPermiso}>Cancelar</CButton>
+          <CButton color="warning" onClick={confirmarPrepaPermiso} disabled={!prepaPermisoPwd}>
+            <CIcon icon={cilLockUnlocked} className="me-1" />Autorizar y abrir
+          </CButton>
+        </CModalFooter>
+      </CModal>
+
+      {/* ── Transferencia: change an already chosen result ── */}
+      <CModal className="sortges-page" visible={!!resultadoCambio} onClose={() => setResultadoCambio(null)} alignment="center">
+        <CModalHeader>
+          <CModalTitle>Cambiar resultado</CModalTitle>
+        </CModalHeader>
+        <CModalBody>
+          {resultadoCambio && (() => {
+            const actual = parsePruebas(resultadoCambio.cita.pruebas)[resultadoCambio.prueba.key];
+            const anterior = resultadoCambio.prueba.resultados.find(x => x.value === actual.resultado);
+            const accion = ACCIONES_PRUEBA.find(a => a.value === actual.accion);
+            return (
+              <>
+                El resultado de <strong>{resultadoCambio.prueba.label.replace('Fecha ', '')}</strong> cambiará de{' '}
+                <strong>{anterior?.label || '—'}</strong> a <strong>{resultadoCambio.valor.label}</strong>.
+                {accion && <div className="mt-2">También se quitará la acción <strong>{accion.label}</strong>.</div>}
+                {esResultadoNegativo(resultadoCambio.valor.value)
+                  ? <div className="mt-2 text-muted small">Las pruebas siguientes dejarán de mostrarse.</div>
+                  : <div className="mt-2 text-muted small">Se habilitará la siguiente prueba.</div>}
+              </>
+            );
+          })()}
+        </CModalBody>
+        <CModalFooter>
+          <CButton color="secondary" variant="outline" onClick={() => setResultadoCambio(null)}>Cancelar</CButton>
+          <CButton color="primary" onClick={() => {
+            const rc = resultadoCambio;
+            setResultadoCambio(null);
+            if (rc) updatePrueba(rc.tabId, rc.cita, rc.prueba.key, { resultado: rc.valor.value, accion: '' });
+          }}>
+            Cambiar resultado
+          </CButton>
+        </CModalFooter>
+      </CModal>
+
+      {/* ── Transferencia: video viewer ── */}
+      <CModal className="sortges-page" size="lg" visible={!!videoPreview} onClose={() => setVideoPreview(null)} alignment="center">
+        <CModalHeader>
+          <CModalTitle>{videoPreview?.title}</CModalTitle>
+        </CModalHeader>
+        <CModalBody className="text-center">
+          {videoPreview?.url && (
+            <video src={videoPreview.url} controls style={{ width: '100%', maxHeight: '70vh', backgroundColor: '#000' }} />
+          )}
+        </CModalBody>
+        {videoPreview?.video && (
+          <CModalFooter>
+            <label className="btn btn-primary btn-sm mb-0 d-inline-flex align-items-center gap-2" style={{ cursor: 'pointer' }}>
+              <CIcon icon={cilVideo} />Reemplazar video
+              <input type="file" accept="video/*" hidden
+                onChange={(e) => {
+                  const f = e.target.files[0]; e.target.value = '';
+                  const vp = videoPreview;
+                  if (f) { setVideoPreview(null); uploadTransferVideo(vp.tabId, vp.cita, vp.video, f); }
+                }} />
+            </label>
+          </CModalFooter>
+        )}
+      </CModal>
+
+
       {/* ── "Reagendar" — the 3rd reagenda ── */}
-      <CModal visible={!!noAcudioPrompt} onClose={() => setNoAcudioPrompt(null)} alignment="center">
+      <CModal className="sortges-page" visible={!!noAcudioPrompt} onClose={() => setNoAcudioPrompt(null)} alignment="center">
         <CModalHeader>
           <CModalTitle>Reagendar de nuevo</CModalTitle>
         </CModalHeader>

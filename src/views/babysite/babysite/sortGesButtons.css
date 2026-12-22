@@ -1,0 +1,103 @@
+/* frontend/src/views/babysite/babysite/sortGesButtons.css
+ * One button style for all of Sort_GESCA (list: SortGesList.js, register: SortGes.js),
+ * scoped to their root container (.sortges-page).
+ *
+ * Every colored button (solid, outline) is a pill: white, colored text and border;
+ * on hover it fills with its color and the text turns white. The chosen / locked
+ * option (.is-done) stays filled. Disabled buttons are faded and grey.
+ *
+ * Left as they are on purpose: link buttons (btn-link), icon-only "ghost" buttons
+ * (trash, chevrons…), the result chips with their own colors and the round "+" buttons.
+ *
+ * The app's global style (scss/components/_general.scss) forces white text on every
+ * button hover with !important, so these rules use !important too.
+ */
+
+/* ── Color of each variant ─────────────────────────────────── */
+.sortges-page .btn-primary,   .sortges-page .btn-outline-primary   { --sg-btn: #2b3a8c; }
+.sortges-page .btn-success,   .sortges-page .btn-outline-success   { --sg-btn: #1e9e6a; }
+.sortges-page .btn-danger,    .sortges-page .btn-outline-danger    { --sg-btn: #d32f2f; }
+.sortges-page .btn-warning,   .sortges-page .btn-outline-warning   { --sg-btn: #f08c3a; }
+.sortges-page .btn-info,      .sortges-page .btn-outline-info      { --sg-btn: #1f8fd6; }
+.sortges-page .btn-secondary, .sortges-page .btn-outline-secondary { --sg-btn: #6c757d; }
+.sortges-page .btn-dark,      .sortges-page .btn-outline-dark      { --sg-btn: #222222; }
+.sortges-page .btn-light,     .sortges-page .btn-outline-light     { --sg-btn: #6c757d; }
+
+/* ── Pill shape + outlined look ────────────────────────────── */
+.sortges-page :is(.btn-primary, .btn-success, .btn-danger, .btn-warning, .btn-info,
+  .btn-secondary, .btn-dark, .btn-light,
+  .btn-outline-primary, .btn-outline-success, .btn-outline-danger, .btn-outline-warning,
+  .btn-outline-info, .btn-outline-secondary, .btn-outline-dark, .btn-outline-light) {
+  border-radius: 999px !important;
+  border: 1.5px solid var(--sg-btn) !important;
+  background-color: #fff !important;
+  color: var(--sg-btn) !important;
+  font-weight: 700;
+  box-shadow: none !important;
+  transition: background-color .15s, color .15s;
+}
+/* SVG icons inside follow the text color */
+.sortges-page :is(.btn-primary, .btn-success, .btn-danger, .btn-warning, .btn-info,
+  .btn-secondary, .btn-dark, .btn-light,
+  .btn-outline-primary, .btn-outline-success, .btn-outline-danger, .btn-outline-warning,
+  .btn-outline-info, .btn-outline-secondary, .btn-outline-dark, .btn-outline-light) svg {
+  color: inherit;
+}
+
+/* Hover / focus / pressed: filled with its color, white text */
+.sortges-page :is(.btn-primary, .btn-success, .btn-danger, .btn-warning, .btn-info,
+  .btn-secondary, .btn-dark, .btn-light,
+  .btn-outline-primary, .btn-outline-success, .btn-outline-danger, .btn-outline-warning,
+  .btn-outline-info, .btn-outline-secondary, .btn-outline-dark, .btn-outline-light):is(:hover, :focus-visible, :active):not(:disabled),
+/* the chosen / locked option */
+.sortges-page :is(.btn-primary, .btn-success, .btn-danger, .btn-warning, .btn-info,
+  .btn-secondary, .btn-dark, .btn-light,
+  .btn-outline-primary, .btn-outline-success, .btn-outline-danger, .btn-outline-warning,
+  .btn-outline-info, .btn-outline-secondary, .btn-outline-dark, .btn-outline-light).is-done {
+  background-color: var(--sg-btn) !important;
+  color: #fff !important;
+}
+
+/* Inside an input group (e.g. the lock next to Diagnóstico) keep the joined shape */
+.sortges-page .input-group > .btn {
+  border-radius: 0 var(--cui-border-radius, .375rem) var(--cui-border-radius, .375rem) 0 !important;
+}
+
+/* Disabled: clearly inactive (faded, grey, "not allowed" cursor); .is-done keeps its color */
+.sortges-page .btn:disabled:not(.is-done),
+.sortges-page .btn.disabled:not(.is-done) {
+  opacity: .38 !important;
+  filter: grayscale(1);
+  box-shadow: none !important;
+  cursor: not-allowed;
+  pointer-events: auto;
+}
+.sortges-page .btn.is-done:disabled { opacity: 1 !important; filter: none; }
+
+/* Disabled: no hover effect — it looks the same with or without the mouse over it
+   (the global .btn:hover rule would otherwise turn the text white) */
+.sortges-page :is(.btn-primary, .btn-success, .btn-danger, .btn-warning, .btn-info,
+  .btn-secondary, .btn-dark, .btn-light,
+  .btn-outline-primary, .btn-outline-success, .btn-outline-danger, .btn-outline-warning,
+  .btn-outline-info, .btn-outline-secondary, .btn-outline-dark, .btn-outline-light):disabled:not(.is-done):hover {
+  background-color: #fff !important;
+  color: var(--sg-btn) !important;
+}
+.sortges-page .btn.prepa-pill:disabled:not(.is-done):not(.is-solid):hover {
+  background-color: #fff !important;
+  border-color: var(--pill-color) !important;
+  color: var(--pill-color) !important;
+}
+.sortges-page .btn.prepa-pill.is-solid:disabled:hover,
+.sortges-page .btn.prueba-chip:disabled:hover { color: #fff !important; }
+.sortges-page .btn:disabled:not(.is-done) { transition: none; }
+
+/* Link buttons: keep a colored text on hover */
+.sortges-page .btn.btn-link:hover:not(:disabled) {
+  color: var(--link-hover-color, #0b2e6f) !important;
+  background-color: transparent !important;
+}
+/* Light ghost buttons (icons): dark icon on hover */
+.sortges-page :is(.btn-ghost-light, .btn-ghost-secondary, .btn-ghost-dark):hover:not(:disabled) {
+  color: #222 !important;
+}

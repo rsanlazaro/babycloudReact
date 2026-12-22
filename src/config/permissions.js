@@ -74,6 +74,8 @@ const PERMISSIONS = {
   DELETE_SORT_GES: 'access_30',
   VIEW_SORT_GES_DETAILS: 'access_31',
   EXPORT_SORT_GES: 'access_32',
+  // Prepa/Transfer: open the 5th, 6th and 7th Preparación without the admin password
+  SORT_GES_PREPAS_EXTRA: 'access_97',
   
   // Sort_IP (access_33 to access_39)
   LIST_SORT_IP: 'access_33',

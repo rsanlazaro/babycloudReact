@@ -18,6 +18,8 @@ import {
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../../../services/api';
 import { getIncidenciaCategoria, computeCitaStatus, isCitaAtendida } from '../../../config/citaPreviaCatalogs';
+import { computeBriefingStatus } from '../../../config/briefing';
+import './sortGesButtons.css';   // same button style as the register
 
 // Register created from the form the GESCA filled herself (Baby Cloud → Recluta)
 const OrigenBadge = ({ c }) => (c.origen === 'formulario_gesca' ? (
@@ -816,9 +818,9 @@ const AdmisionesTable = ({
           <CTableHeaderCell style={{ width: 60 }} rowSpan={2}>Qt (i)</CTableHeaderCell>
           <SortHeader label="Nombre completo" sortKey="nombre_completo" sortConfig={sortConfig} onSort={onSort} rowSpan={2} />
           <CTableHeaderCell rowSpan={2}>Vínculo</CTableHeaderCell>
+          <CTableHeaderCell rowSpan={2} title="Briefing (Plática inicial) — Alta Gesca">Briefing</CTableHeaderCell>
           <CTableHeaderCell rowSpan={2} title="Archivo de documentación (Checklist)">Docs</CTableHeaderCell>
           <CTableHeaderCell rowSpan={2} title="Consentimientos formados (Checklist)">Cons</CTableHeaderCell>
-          <CTableHeaderCell rowSpan={2} title="Se definirá más adelante">Plática inicial</CTableHeaderCell>
           <CTableHeaderCell rowSpan={2} style={{ width: 190 }}>Próxima Act</CTableHeaderCell>
           <CTableHeaderCell colSpan={2} className="text-center">Psicología</CTableHeaderCell>
           <CTableHeaderCell rowSpan={2}>1° Consulta</CTableHeaderCell>
@@ -851,6 +853,17 @@ const AdmisionesTable = ({
               {/* Vínculo — read-only; set at candidate creation/edit time, not per-tab */}
               <CTableDataCell>{c.vinculo || '—'}</CTableDataCell>
 
+              {/* Briefing — read-only, status of Alta Gesca → Briefing (config/briefing.js) */}
+              <CTableDataCell>
+                {(() => {
+                  const st = computeBriefingStatus({
+                    fecha: c.briefing_fecha, asistencia: c.briefing_asistencia,
+                    resultado: c.briefing_resultado, reagendas: c.briefing_reagendas,
+                  });
+                  return <span className="fw-bold fst-italic" style={{ color: st.hex }}>{st.label}</span>;
+                })()}
+              </CTableDataCell>
+
               {/* Docs / Cons — Checklist (Archivo de documentación / Consentimientos formados); red = none */}
               {(() => {
                 const docsCount = countFilled(
@@ -869,9 +882,6 @@ const AdmisionesTable = ({
                   </>
                 );
               })()}
-
-              {/* Plática inicial — content to be defined */}
-              <CTableDataCell className="text-center text-muted">—</CTableDataCell>
 
               {/* Próxima Act — read-only, the closest upcoming date across
                   Checklist, Psico Social, Seguro Med and Cita Previa,
@@ -1015,7 +1025,7 @@ const AttPreviaTable = ({
                 {(() => {
                   if (!lastCita) return '—';
                   const st = computeCitaStatus(lastCita);
-                  return <CBadge color={st.color}>{st.label}</CBadge>;
+                  return <span className="fw-bold fst-italic" style={{ color: st.hex }}>{st.label}</span>;
                 })()}
               </CTableDataCell>
 
@@ -1690,7 +1700,7 @@ const SortGesList = () => {
   }
 
   return (
-    <CContainer fluid>
+    <CContainer fluid className="sortges-page">
       {alert.show && (
         <CAlert color={alert.type} dismissible
           onClose={() => setAlert({ show: false })}>
@@ -1804,7 +1814,7 @@ const SortGesList = () => {
       </CCard>
 
       {/* ── Password gate modal ── */}
-      <CModal visible={showPwModal} onClose={closePwModal}>
+      <CModal className="sortges-page" visible={showPwModal} onClose={closePwModal}>
         <CModalHeader>
           <CModalTitle>
             {pwAction?.type === 'delete' ? '🗑 Eliminar candidato' : '✏️ Editar candidato'}
@@ -1842,7 +1852,7 @@ const SortGesList = () => {
       </CModal>
 
       {/* ── Create modal ── */}
-      <CModal visible={showCreateModal} onClose={() => setShowCreateModal(false)} size="lg">
+      <CModal className="sortges-page" visible={showCreateModal} onClose={() => setShowCreateModal(false)} size="lg">
         <CModalHeader><CModalTitle>Nuevo candidato</CModalTitle></CModalHeader>
         <CModalBody>
           <p className="text-muted small mb-3">
@@ -1861,7 +1871,7 @@ const SortGesList = () => {
       </CModal>
 
       {/* ── Edit modal ── */}
-      <CModal visible={showEditModal} onClose={() => setShowEditModal(false)} size="lg">
+      <CModal className="sortges-page" visible={showEditModal} onClose={() => setShowEditModal(false)} size="lg">
         <CModalHeader><CModalTitle>Editar candidato</CModalTitle></CModalHeader>
         <CModalBody>
           <CandidateFormFields form={editForm} setForm={setEditForm} />
@@ -1877,7 +1887,7 @@ const SortGesList = () => {
       </CModal>
 
       {/* ── Delete confirm modal ── */}
-      <CModal visible={showDeleteModal} onClose={() => setShowDeleteModal(false)}>
+      <CModal className="sortges-page" visible={showDeleteModal} onClose={() => setShowDeleteModal(false)}>
         <CModalHeader>
           <CModalTitle>
             <CIcon icon={cilWarning} className="me-2 text-danger" />Eliminar candidato
